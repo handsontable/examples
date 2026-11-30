@@ -51,6 +51,9 @@ for (const [name, line, prop] of [
   ["double-quoted option", "    // licenseKey: \"your-license-key\", // get a key at https://handsontable.com/pricing/", "licenseKey"],
   ["Angular global config", "        // license: 'your-license-key', // get a key at https://handsontable.com/pricing/", "license"],
   ["tab indent, last property", "\t// licenseKey: 'your-license-key' // get a key at https://handsontable.com/pricing/", "licenseKey"],
+  // The Theme Builder export leaves the placeholder live, which the grid would read as an invalid key.
+  ["live, last property", "  licenseKey: 'your-license-key'", "licenseKey"],
+  ["live Angular global config", "  license: \"your-license-key\",", "license"],
 ]) {
   test(`an object-option placeholder becomes a live option that evaluates to the key: ${name}`, async () => {
     const src = `export default {\n  data: [],\n${line}\n};\n`;
@@ -178,6 +181,41 @@ test("a key the user typed, or a file with no placeholder, is left alone", () =>
     "/package.json": '{"name":"your-license-key"}',
   };
   assert.equal(injectPreviewLicenseKey(files), files, "nothing to do returns the same map");
+});
+
+const THEME_BUILDER_OPTIONS = "export const options = {\n  emptyDataState: true,\n  licenseKey: 'your-license-key'\n}";
+
+test("a live placeholder carries the key through the real parcel transpile", async () => {
+  const injected = injectPreviewLicenseKey({ "/options.js": THEME_BUILDER_OPTIONS });
+  const compiled = await transpileFilesForParcel(injected);
+  const [code] = Object.entries(compiled).filter(([p]) => p.startsWith("/options")).map(([, c]) => c);
+  const mod = await importSource(code);
+  assert.equal(mod.options.licenseKey, PREVIEW_LICENSE_KEY);
+});
+
+test("a live placeholder beside a commented one yields exactly one key", async () => {
+  const src = "export default {\n  // licenseKey: 'your-license-key', // get a key\n  data: [],\n  licenseKey: 'your-license-key'\n};\n";
+  const out = injectPreviewLicenseKey({ "/src/index.js": src })["/src/index.js"];
+  assert.equal(out.match(/^\s*licenseKey:/gm)?.length, 1);
+  assert.equal((await importSource(out)).default.licenseKey, PREVIEW_LICENSE_KEY);
+});
+
+test("a live placeholder look-alike, or one beside a user key, is left alone", () => {
+  const files = {
+    "/a.js": "export const options = {\n  licenseKey: 'your-license-key-2'\n}",
+    "/b.js": "export const options = {\n  myLicenseKey: 'your-license-key'\n}",
+    "/c.js": "export const options = {\n  licenseKey: 'customer-key',\n  licenseKey: 'your-license-key'\n}",
+  };
+  assert.equal(injectPreviewLicenseKey(files), files);
+});
+
+test("Tier 1: a payload's live placeholder reaches the bundler as the key", async () => {
+  const entry = starter("javascript");
+  const files = { ...entry.files, "/options.js": THEME_BUILDER_OPTIONS };
+  const setup = await new SandpackRuntime(entry, { iframe: {} }).buildSetup(files);
+  const options = setup.files["/options.js"]?.code ?? "";
+  assert.ok(options.includes(JSON.stringify(PREVIEW_LICENSE_KEY)), "the bundled options carry the key");
+  assert.equal(options.includes(PLACEHOLDER), false);
 });
 
 test("Tier 1: the bundler gets the key, the authored files keep the placeholder", async () => {

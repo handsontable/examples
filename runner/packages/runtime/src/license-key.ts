@@ -18,6 +18,8 @@ const VUE_COMMENT = new RegExp(
   `<!--[ \\t]*licenseKey="${PLACEHOLDER}"(?:(?!-->)[\\s\\S])*-->(\\s*)<(HotTable|hot-table)\\b`,
   "g",
 );
+/** `licenseKey: 'your-license-key'` left live, as the Theme Builder export does: an invalid key, never a real one. */
+const LIVE_PLACEHOLDER = new RegExp(`^([ \\t]*)((?:licenseKey|license)[ \\t]*:[ \\t]*)(['"])${PLACEHOLDER}\\3`);
 /** A live key option or attribute, which the injected one must not override or duplicate. */
 const LIVE_KEY = /^[ \t]*(?:licenseKey|license)[ \t]*[:=]/;
 
@@ -52,13 +54,22 @@ function vueTagHasKey(tag: string): boolean {
 /**
  * Turn a commented-out placeholder in one file into a live option holding the test key. A line is
  * rewritten only where the result parses: after a `,` or `{` for an option, outside JSX children for
- * an attribute. A placeholder whose object or tag already sets a key is left alone.
+ * an attribute. A placeholder whose object or tag already sets a key is left alone. A placeholder
+ * already live as an option value has only its string swapped for the key.
  */
 export function injectPreviewLicenseKeySource(path: string, source: string): string {
   if (!source.includes(PLACEHOLDER) || path.endsWith(".json")) return source;
   const lines = source.split("\n");
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
+    const live = LIVE_PLACEHOLDER.exec(line);
+    if (live) {
+      const indent = live[1] ?? "";
+      if (!siblingHasKey(lines, i, indent)) {
+        lines[i] = `${indent}${live[2]}${KEY_LITERAL}${line.slice(live[0].length)}`;
+      }
+      continue;
+    }
     const option = OPTION_LINE.exec(line);
     if (option) {
       const indent = option[1] ?? "";
