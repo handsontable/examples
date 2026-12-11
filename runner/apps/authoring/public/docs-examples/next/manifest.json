@@ -2,8 +2,8 @@
   "bucket": "next",
   "docsBranch": "develop",
   "generatedFrom": "handsontable/docs content/guides/** + content/recipes/**",
-  "hotVersion": "0.0.0-next-ba21671-20261210",
-  "count": 1713,
+  "hotVersion": "0.0.0-next-40f5a98-20261211",
+  "count": 1718,
   "examples": [
     {
       "bucket": "next",
@@ -236,6 +236,86 @@
       "guideTitle": "Column menu",
       "exampleId": "example2",
       "exampleTitle": "Plugin configuration",
+      "docPermalink": "/column-menu",
+      "framework": "vue",
+      "displayName": "Vue 3"
+    },
+    {
+      "bucket": "next",
+      "docsPath": "guides/accessories-and-menus/column-menu/angular/example3.ts",
+      "file": "guides__accessories-and-menus__column-menu__angular__example3.ts.json",
+      "breadcrumb": [
+        "Accessories And Menus",
+        "Column menu"
+      ],
+      "guide": "guides/accessories-and-menus/column-menu/column-menu.md",
+      "guideTitle": "Column menu",
+      "exampleId": "example3",
+      "exampleTitle": "Add your own controls to the column menu",
+      "docPermalink": "/column-menu",
+      "framework": "angular",
+      "displayName": "Angular"
+    },
+    {
+      "bucket": "next",
+      "docsPath": "guides/accessories-and-menus/column-menu/javascript/example3.js",
+      "file": "guides__accessories-and-menus__column-menu__javascript__example3.js.json",
+      "breadcrumb": [
+        "Accessories And Menus",
+        "Column menu"
+      ],
+      "guide": "guides/accessories-and-menus/column-menu/column-menu.md",
+      "guideTitle": "Column menu",
+      "exampleId": "example3",
+      "exampleTitle": "Add your own controls to the column menu",
+      "docPermalink": "/column-menu",
+      "framework": "javascript",
+      "displayName": "JavaScript"
+    },
+    {
+      "bucket": "next",
+      "docsPath": "guides/accessories-and-menus/column-menu/react/example3.tsx",
+      "file": "guides__accessories-and-menus__column-menu__react__example3.tsx.json",
+      "breadcrumb": [
+        "Accessories And Menus",
+        "Column menu"
+      ],
+      "guide": "guides/accessories-and-menus/column-menu/column-menu.md",
+      "guideTitle": "Column menu",
+      "exampleId": "example3",
+      "exampleTitle": "Add your own controls to the column menu",
+      "docPermalink": "/column-menu",
+      "framework": "react",
+      "displayName": "React (TS)"
+    },
+    {
+      "bucket": "next",
+      "docsPath": "guides/accessories-and-menus/column-menu/javascript/example3.ts",
+      "file": "guides__accessories-and-menus__column-menu__javascript__example3.ts.json",
+      "breadcrumb": [
+        "Accessories And Menus",
+        "Column menu"
+      ],
+      "guide": "guides/accessories-and-menus/column-menu/column-menu.md",
+      "guideTitle": "Column menu",
+      "exampleId": "example3",
+      "exampleTitle": "Add your own controls to the column menu",
+      "docPermalink": "/column-menu",
+      "framework": "typescript",
+      "displayName": "TypeScript"
+    },
+    {
+      "bucket": "next",
+      "docsPath": "guides/accessories-and-menus/column-menu/vue/example3.vue",
+      "file": "guides__accessories-and-menus__column-menu__vue__example3.vue.json",
+      "breadcrumb": [
+        "Accessories And Menus",
+        "Column menu"
+      ],
+      "guide": "guides/accessories-and-menus/column-menu/column-menu.md",
+      "guideTitle": "Column menu",
+      "exampleId": "example3",
+      "exampleTitle": "Add your own controls to the column menu",
       "docPermalink": "/column-menu",
       "framework": "vue",
       "displayName": "Vue 3"
