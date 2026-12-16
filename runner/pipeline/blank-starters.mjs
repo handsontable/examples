@@ -24,11 +24,12 @@ const LICENSE_KEY = "non-commercial-and-evaluation";
 const LICENSE_KEY_URL = "https://handsontable.com/pricing/";
 
 /**
- * The `next` bucket (19+) runs keyless on handsontable.com, so it carries a
- * commented placeholder; older buckets still need the non-commercial key.
+ * Buckets 19+ (including `next`) reject the non-commercial key (DEV-4442), so
+ * they carry a commented placeholder that the live preview swaps for a preview
+ * key; older buckets still need the non-commercial key.
  */
 function licenseKeyLine(bucket, { jsx }) {
-  if (bucket === "next") {
+  if (bucket === "next" || Number(bucket) >= 19) {
     return jsx
       ? `    // licenseKey="your-license-key" // get a key at ${LICENSE_KEY_URL}`
       : `  // licenseKey: 'your-license-key', // get a key at ${LICENSE_KEY_URL}`;
