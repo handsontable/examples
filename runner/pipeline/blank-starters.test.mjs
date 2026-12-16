@@ -102,20 +102,32 @@ test("templates carry no sample data, helper modules or enabled plugins", () => 
   }
 });
 
-test("buckets below 19 carry the non-commercial key, next carries only the placeholder comment", () => {
+const PLACEHOLDER_LINE =
+  /^\s*\/\/ licenseKey[:=]\s*['"]?your-license-key['"]?,? ?\/\/ get a key at https:\/\/handsontable\.com\/pricing\/$/m;
+
+// DEV-4442: Handsontable 19 rejects 'non-commercial-and-evaluation' ("The
+// license key for Handsontable is invalid."), so 19 and next ship the commented
+// placeholder the live preview swaps for a preview key. 15-18 still need it.
+const LICENSE_EXPECTATION = {
+  15: "non-commercial",
+  16: "non-commercial",
+  17: "non-commercial",
+  18: "non-commercial",
+  19: "placeholder",
+  next: "placeholder",
+};
+
+test("buckets below 19 carry the non-commercial key, 19 and next carry only the placeholder comment", () => {
   for (const framework of BLANK_FRAMEWORKS) {
-    for (const bucket of [...LEGACY_BUCKETS, ...MODERN_BUCKETS]) {
+    for (const [bucket, expected] of Object.entries(LICENSE_EXPECTATION)) {
       const source = blankStarterFiles(framework, { bucket })[ENTRY[framework]];
       const where = `${bucket}/${framework}`;
-      if (bucket === "next") {
+      if (expected === "placeholder") {
         assert.doesNotMatch(source, /non-commercial-and-evaluation/, `${where}: no live key`);
-        assert.match(
-          source,
-          /^\s*\/\/ licenseKey[:=]\s*['"]?your-license-key['"]?,? ?\/\/ get a key at https:\/\/handsontable\.com\/pricing\/$/m,
-          `${where}: commented placeholder line`,
-        );
+        assert.match(source, PLACEHOLDER_LINE, `${where}: commented placeholder line`);
       } else {
         assert.match(source, /non-commercial-and-evaluation/, `${where}: licenseKey`);
+        assert.doesNotMatch(source, /your-license-key/, `${where}: no placeholder`);
       }
     }
   }
