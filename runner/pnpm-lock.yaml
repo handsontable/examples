@@ -45,8 +45,8 @@ importers:
         specifier: ^0.8.2
         version: 0.8.3
       handsontable:
-        specifier: 18.1.3
-        version: 18.1.3
+        specifier: 18.1.4
+        version: 18.1.4
       react:
         specifier: ^19.0.0
         version: 19.2.7
@@ -1370,6 +1370,7 @@ packages:
   '@sentry/cli@2.58.6':
     resolution: {integrity: sha512-baBcNPLLfUi9WuL+Tpri9BFaAdvugZIKelC5X0tt0Zdy+K0K+PCVSrnNmwMWU/HyaF/SEv6b6UHnXIdqanBlcg==}
     engines: {node: '>= 10'}
+    deprecated: Use the sentry package instead.
     hasBin: true
 
   '@sentry/cloudflare@10.68.0':
@@ -1662,9 +1663,10 @@ packages:
   glob@13.0.6:
     resolution: {integrity: sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw==}
     engines: {node: 18 || 20 || >=22}
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
-  handsontable@18.1.3:
-    resolution: {integrity: sha512-Ipnr8T9hETDu8yLX45pfenCK5trJIMF1dWt1x/UaNQXj06umrPs0H19aKZeE8EgOrp329F5RG0Bidmd2EKtnAg==}
+  handsontable@18.1.4:
+    resolution: {integrity: sha512-5Qs46qYvyOv6I+x3s/Iq0jPsa16EOQetfbD/VlZpn3GRvJ+QbrwgW942nJ3fv87kDWYUBcvQNytcY6mKvvelhg==}
 
   hono@4.13.14:
     resolution: {integrity: sha512-yhRLQ21U6qa9Hsu2N7Qcbh8tE+WKEcoErjIo56LeSGiGXGp9sA7UpE86Ui9uexb61KakiGwuHMn2QdV7w6i6kQ==}
@@ -3336,7 +3338,7 @@ snapshots:
       minipass: 7.1.3
       path-scurry: 2.0.2
 
-  handsontable@18.1.3: {}
+  handsontable@18.1.4: {}
 
   hono@4.13.14: {}
 
