@@ -43,7 +43,8 @@ test("a failed preview offers a restart that remounts the runtime", async ({ pag
 
   // `react-js` is a container starter; `vue`, despite the name, is Tier 1 (see
   // catalog.json) and boots in-browser with no session at all.
-  await page.goto("/?example=react-js");
+  // Pinned: a bare visit opens npm `latest`, and this branch has no starter bucket past 18.
+  await page.goto("/?example=react-js&v=18.1.4");
   await expect(previewStatus(page)).toHaveAttribute("data-preview-status", "error", {
     timeout: 60_000,
   });
