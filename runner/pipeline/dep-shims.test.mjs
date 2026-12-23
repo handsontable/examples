@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { Parser } from "acorn";
-import { applyDepShims, DEP_SHIMS, handsontableNeedsScan, isPkgPrNewHandsontable } from "../packages/runtime/dist/dep-shims.js";
+import { applyDepShims, DEP_SHIMS, handsontableIsUnbundled, handsontableNeedsScan, isPkgPrNewHandsontable } from "../packages/runtime/dist/dep-shims.js";
 
 // DEV-2129 follow-up: the parcel bundler's babel 6 also parses dependency
 // files under /node_modules, so any dep whose published dist uses post-ES2017
@@ -279,6 +279,71 @@ test("a failed tarball download is not cached: the next mount retries", async ()
   await assert.rejects(applyDepShims(deps, { fetchImpl: down }), /handsontable@.*tarball.*503/);
   const out = await applyDepShims(deps, { fetchImpl: tarballFetch(version, HOT_TREE) });
   assert.ok(out["/node_modules/handsontable/shortcuts/manager.js"]);
+});
+
+// ---- Handsontable 8.3-12: modules the bundler would otherwise request one at a time ----
+
+/** fetch stub serving each registry tarball in `packages` (`{ name: tree }`), at any version. */
+function registryFetch(packages, requested = []) {
+  return async (url) => {
+    requested.push(url);
+    const name = /^https:\/\/registry\.npmjs\.org\/([^/]+)\/-\//.exec(url)?.[1];
+    if (!packages[name]) return { ok: false, status: 503, arrayBuffer: async () => new ArrayBuffer(0) };
+    const buf = tgz(packages[name]);
+    return { ok: true, status: 200, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
+  };
+}
+
+const UNBUNDLED = {
+  handsontable: {
+    "index.mjs": 'import "core-js/modules/es.array.push.js";\nimport "./plugins/filters/filters.mjs";\n',
+    "index.js": "require('./plugins/filters/filters.js');\n",
+    "plugins/filters/filters.mjs": "import 'core-js/modules/es.array.push.js';\nexport const f = 1;\n",
+  },
+  "core-js": {
+    "modules/es.array.push.js": "require('../internals/export');\n",
+    "internals/export.js": "module.exports = 1;\n",
+    "full/index.js": "module.exports = 2;\n",
+  },
+};
+
+test("an unbundled release gets all its modules, and the core-js files they import, from two tarballs", async () => {
+  const requested = [];
+  const files = filesWithDeps({ handsontable: "12.4.0" });
+  const fetchImpl = registryFetch(UNBUNDLED, requested);
+  const out = await applyDepShims(files, { fetchImpl });
+
+  const at = (file) => `/node_modules/handsontable/${file}`;
+  assert.deepEqual(Object.keys(out).filter((k) => k.startsWith("/node_modules/")).sort(), [
+    at("core-js/internals/export.js"),
+    at("core-js/modules/es.array.push.js"),
+    at("index.mjs"),
+    at("plugins/filters/filters.mjs"),
+  ]);
+  // Every core-js import must land on a file that was shadowed, from any depth.
+  for (const file of ["index.mjs", "plugins/filters/filters.mjs"]) {
+    const spec = /["']([^"']*core-js[^"']*)["']/.exec(out[at(file)])[1];
+    assert.ok(spec.startsWith("."), `${file} imports core-js by relative path, got ${spec}`);
+    assert.ok(out[new URL(spec, `file://${at(file)}`).pathname], `${file}: ${spec} resolves to a shadowed file`);
+  }
+  assert.equal(out["/package.json"], files["/package.json"]);
+
+  await applyDepShims({ ...files, "/src/a.js": "1;" }, { fetchImpl });
+  assert.equal(requested.length, 2, "an edit does not download again");
+});
+
+test("a failed download leaves an unbundled release to the bundler, and the next mount retries", async () => {
+  const files = filesWithDeps({ handsontable: "11.1.0" });
+  const { handsontable } = UNBUNDLED;
+  assert.deepEqual(await applyDepShims(files, { fetchImpl: registryFetch({ handsontable }) }), files);
+  const out = await applyDepShims(files, { fetchImpl: registryFetch(UNBUNDLED) });
+  assert.ok(out["/node_modules/handsontable/index.mjs"]);
+});
+
+test("only exact releases from 8.3 to 12 count as unbundled", () => {
+  for (const v of ["8.3.0", "8.4.0", "9.0.2", "10.0.0", "12.4.0"]) assert.equal(handsontableIsUnbundled(v), true, v);
+  for (const v of ["7.4.2", "8.2.0", "13.0.0", "18.1.4", "^12.4.0", "12", "12.4.0-beta.1", "https://pkg.pr.new/handsontable@12345"])
+    assert.equal(handsontableIsUnbundled(v), false, v);
 });
 
 // The boundary is read from the shim's own constant, not typed here: the weekly re-pin moves it

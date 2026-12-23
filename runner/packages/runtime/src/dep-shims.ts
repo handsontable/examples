@@ -74,8 +74,9 @@ export function handsontableNeedsScan(version: string): boolean {
   return patch > gPatch || (patch === gPatch && version.length > m[0].length);
 }
 
-/** Minimal tar reader: the regular `.js` files outside `dist/` that `keep` accepts, by package-relative path. */
-function untarJs(tar: Uint8Array, keep: (source: string) => boolean): Record<string, string> {
+/** Minimal tar reader: the regular files outside `dist/` whose path matches `path` and whose source
+ *  `keep` accepts, by package-relative path. */
+function untar(tar: Uint8Array, path: RegExp, keep: (source: string) => boolean = () => true): Record<string, string> {
   const out: Record<string, string> = {};
   const dec = new TextDecoder();
   const field = (h: Uint8Array, from: number, len: number) => dec.decode(h.subarray(from, from + len)).replace(/\0.*$/s, "");
@@ -100,7 +101,7 @@ function untarJs(tar: Uint8Array, keep: (source: string) => boolean): Record<str
     pendingPath = undefined;
     if (type !== "0" && type !== "\0") continue;
     const rel = name.replace(/^package\//, "");
-    if (!rel.endsWith(".js") || rel.startsWith("dist/")) continue;
+    if (!path.test(rel) || rel.startsWith("dist/")) continue;
     const source = dec.decode(body);
     if (keep(source)) out[rel] = source;
   }
@@ -153,15 +154,18 @@ async function timeSliced<T>(items: T[], work: (item: T) => Promise<void>, budge
 // open across a push keeps the older build until reload.
 const hotShimCache = new Map<string, Promise<Record<string, string>>>();
 
+async function gunzip(tgz: ArrayBuffer): Promise<Uint8Array> {
+  const gz = new Blob([tgz]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(gz).arrayBuffer());
+}
+
 /** The shadow files for one Handsontable tarball (`.tgz` bytes): every blocking file, or the
  *  whole tree for a PR build, transpiled to the babel 6 floor. */
 export async function buildHandsontableShims(
   tgz: ArrayBuffer,
   { wholeTree = false }: { wholeTree?: boolean } = {},
 ): Promise<Record<string, string>> {
-  const gz = new Blob([tgz]).stream().pipeThrough(new DecompressionStream("gzip"));
-  const tar = new Uint8Array(await new Response(gz).arrayBuffer());
-  const shadowed = untarJs(tar, (s) => wholeTree || HOT_BLOCKING_SYNTAX.test(s));
+  const shadowed = untar(await gunzip(tgz), /\.js$/, (s) => wholeTree || HOT_BLOCKING_SYNTAX.test(s));
   const out: Record<string, string> = {};
   await timeSliced(Object.entries(shadowed), async ([file, source]) => {
     out[file] = await transpileDependencyDist(source, file);
@@ -215,6 +219,58 @@ function shimHandsontable(version: string, fetchImpl: typeof fetch): Promise<Rec
   return cached;
 }
 
+// Handsontable 8.3-12: the bundler's packager answers with `index.mjs` alone, so the bundler requests
+// every other module, and every core-js module those import, one at a time: about 700 requests, 30 s
+// and more when the CDN is cold. Two registry tarballs carry the same files. Their syntax is old
+// enough for babel 6, so nothing is transpiled.
+//
+// core-js goes inside the Handsontable folder and is imported by relative path: the bundler's own
+// babel-runtime brings core-js 2, so it resolves a bare `core-js` import from Handsontable to an
+// alias path that a shadow file cannot name in advance.
+const CORE_JS_VERSION = "3.30.2";
+const CORE_JS_DIR = "core-js";
+
+/** Exact releases the packager leaves unbundled: from 8.3, the first with `.mjs` files, to 12. */
+export function handsontableIsUnbundled(version: string): boolean {
+  return /^(?:8\.[3-9]|(?:9|10|11|12)\.\d+)\.\d+$/.test(version);
+}
+
+const treeCache = new Map<string, Promise<Record<string, string>>>();
+
+async function registryFiles(pkg: string, version: string, path: RegExp, fetchImpl: typeof fetch): Promise<Record<string, string>> {
+  const res = await fetchImpl(`${REGISTRY}/${pkg}/-/${pkg}-${version}.tgz`);
+  if (!res.ok) throw new Error(`${pkg}@${version} tarball returned ${res.status}`);
+  return untar(await gunzip(await res.arrayBuffer()), path);
+}
+
+/** Every module of an unbundled release, by package-relative path. Empty when a download fails: the
+ *  bundler still finds each file by itself, only slower. */
+async function unbundledTree(version: string, fetchImpl: typeof fetch): Promise<Record<string, string>> {
+  let cached = treeCache.get(version);
+  if (!cached) {
+    cached = (async () => {
+      const [hot, coreJs] = await Promise.all([
+        registryFiles("handsontable", version, /\.mjs$/, fetchImpl),
+        registryFiles("core-js", CORE_JS_VERSION, /^(?:modules|internals)\/.*\.js$/, fetchImpl),
+      ]);
+      const out: Record<string, string> = {};
+      for (const [file, code] of Object.entries(hot)) {
+        const toRoot = "../".repeat(file.split("/").length - 1) || "./";
+        out[file] = code.replace(/(["'])core-js\//g, `$1${toRoot}${CORE_JS_DIR}/`);
+      }
+      for (const [file, code] of Object.entries(coreJs)) out[`${CORE_JS_DIR}/${file}`] = code;
+      return out;
+    })();
+    treeCache.set(version, cached);
+  }
+  try {
+    return await cached;
+  } catch {
+    treeCache.delete(version);
+    return {};
+  }
+}
+
 /** Transpiled dist cache, keyed by `<pkg>@<version>/<file>` — shims are immutable per version. */
 const shimCache = new Map<string, Promise<string>>();
 
@@ -263,12 +319,17 @@ export async function applyDepShims(
   const hotVersion = deps.handsontable;
   const shimHot =
     typeof hotVersion === "string" && (isPkgPrNewHandsontable(hotVersion) || handsontableNeedsScan(hotVersion));
-  if (!targets.length && !shimHot) return files;
+  const unbundled = typeof hotVersion === "string" && handsontableIsUnbundled(hotVersion);
+  if (!targets.length && !shimHot && !unbundled) return files;
 
   const fetchImpl = opts.fetchImpl ?? fetch;
   const out: FilesMap = { ...files };
   if (shimHot) {
     const tree = await shimHandsontable(hotVersion, fetchImpl);
+    for (const [file, code] of Object.entries(tree)) out[`/node_modules/handsontable/${file}`] = code;
+  }
+  if (unbundled) {
+    const tree = await unbundledTree(hotVersion, fetchImpl);
     for (const [file, code] of Object.entries(tree)) out[`/node_modules/handsontable/${file}`] = code;
   }
   await Promise.all(
