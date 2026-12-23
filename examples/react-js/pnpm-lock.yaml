@@ -10,10 +10,10 @@ importers:
     dependencies:
       '@handsontable/react-wrapper':
         specifier: latest
-        version: 18.1.3(handsontable@18.1.3)
+        version: 18.1.4(handsontable@18.1.4)
       handsontable:
         specifier: latest
-        version: 18.1.3
+        version: 18.1.4
       react:
         specifier: 19.2.7
         version: 19.2.7
@@ -39,8 +39,8 @@ packages:
   '@emnapi/wasi-threads@1.2.2':
     resolution: {integrity: sha512-c95qOXkHdydNKhscBTebqEC1CVAZpyqOfVfBzQ1qgzyl3gfeldUjIggDbIZgDKsHLgnsM+igH7TJ/eAasaVuMA==}
 
-  '@handsontable/react-wrapper@18.1.3':
-    resolution: {integrity: sha512-1zepL4KUFmY6Cxkt/Djb30GpH6GlEJjnj4tUkYnPxFs1deQEQnNkSHY3FlwShbDrD+24DLSxAZXoqdUe/RsJrw==}
+  '@handsontable/react-wrapper@18.1.4':
+    resolution: {integrity: sha512-ShxvFnrpsmV/kAB1fT9gABuLjU0CtXOy8pSDUoBxdd8WdGpOwC0LG+13+P22EzimIuO+bcAZUYs+c/08aUaUfg==}
     peerDependencies:
       handsontable: ^18.0.0
 
@@ -185,8 +185,8 @@ packages:
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
     os: [darwin]
 
-  handsontable@18.1.3:
-    resolution: {integrity: sha512-Ipnr8T9hETDu8yLX45pfenCK5trJIMF1dWt1x/UaNQXj06umrPs0H19aKZeE8EgOrp329F5RG0Bidmd2EKtnAg==}
+  handsontable@18.1.4:
+    resolution: {integrity: sha512-5Qs46qYvyOv6I+x3s/Iq0jPsa16EOQetfbD/VlZpn3GRvJ+QbrwgW942nJ3fv87kDWYUBcvQNytcY6mKvvelhg==}
 
   lightningcss-android-arm64@1.32.0:
     resolution: {integrity: sha512-YK7/ClTt4kAK0vo6w3X+Pnm0D2cf2vPHbhOXdoNti1Ga0al1P4TBZhwjATvjNwLEBCnKvjJc2jQgHXH0NEwlAg==}
@@ -367,9 +367,9 @@ snapshots:
       tslib: 2.8.1
     optional: true
 
-  '@handsontable/react-wrapper@18.1.3(handsontable@18.1.3)':
+  '@handsontable/react-wrapper@18.1.4(handsontable@18.1.4)':
     dependencies:
-      handsontable: 18.1.3
+      handsontable: 18.1.4
 
   '@napi-rs/wasm-runtime@1.1.6(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.1)':
     dependencies:
@@ -450,7 +450,7 @@ snapshots:
   fsevents@2.3.3:
     optional: true
 
-  handsontable@18.1.3: {}
+  handsontable@18.1.4: {}
 
   lightningcss-android-arm64@1.32.0:
     optional: true
