@@ -5,7 +5,8 @@
 // Rule: rewrite every dependency whose package name
 // contains "handsontable" EXCEPT `@handsontable/pikaday` to the requested
 // version (or a pkg.pr.new URL). This pins core `handsontable` and its framework
-// wrapper in lockstep. Supported Handsontable major range: 15-19.
+// wrapper in lockstep. Majors 15-19 are supported (starters, docs, picker); an
+// older one is accepted when the workspace brings its own files.
 //
 // Upstream `pikaday` — which the docs Pikaday recipe uses on every docs branch
 // after DEV-2180 — needs no entry here: its name does not contain "handsontable",
@@ -16,17 +17,18 @@ import semver from "semver";
 import type { FilesMap, HandsontableVersionRef } from "./types.js";
 
 export const DEFAULT_MAX_MAJOR = 19;
-// Empirically verified range is 15-19 (DEV-2102 / ADR-0021 decision 10); majors
-// below 15 have never been tested against current starters/wrappers and stay
-// out of scope. Previously only the UI-facing GET /api/versions listing
-// enforced this floor — a direct session/API call bypassing the version
-// dropdown could still request an untested major like 14.
+/**
+ * Oldest major we provide content for: the version picker lists from here, and
+ * starter buckets start here (`MIN_BUCKET_MAJOR` in pipeline/import.mjs).
+ * `validateHandsontableVersion` deliberately does not enforce it — a payload, an
+ * import or a saved demo carries its own files, so it may run on an older core.
+ */
 export const DEFAULT_MIN_MAJOR = 15;
 const MIN_BARE_NUMERIC_PKG_PR_NEW_REF = 1000;
 // Prerelease build published under the npm `next` dist-tag, e.g.
 // "0.0.0-next-64139ae-20260219" (commit hash + build date). Its major is
 // always 0 under plain semver parsing, so it must bypass the major-range
-// check below rather than being rejected as "major must be at least 15".
+// comparisons rather than being read as the oldest core.
 const NEXT_PRERELEASE_RE = /^0\.0\.0-next-[0-9a-f]+-\d{8}$/i;
 
 /**
@@ -155,12 +157,11 @@ export type ValidationResult =
 /**
  * Validate a `handsontable-version` input: semver (loose, npm-style partials like
  * "17.0"), a bare pkg.pr.new numeric id, or a https://pkg.pr.new/... URL. Enforces
- * major <= maxMajor for real semver.
+ * major <= maxMajor for real semver. There is no lower bound: see DEFAULT_MIN_MAJOR.
  */
 export function validateHandsontableVersion(
   value: unknown,
   maxMajor: number = DEFAULT_MAX_MAJOR,
-  minMajor: number = DEFAULT_MIN_MAJOR,
 ): ValidationResult {
   if (value === undefined || value === null) {
     return { ok: false, message: "handsontable-version is required" };
@@ -175,8 +176,9 @@ export function validateHandsontableVersion(
 
   const rangeMsg = (normalized: string) => {
     const major = semver.major(normalized);
+    // 1.x was never published, and it is what a slip on 16-19 reads as (`1.8` for `18`).
+    if (major === 1) return `handsontable 1.x was never published; got ${normalized}`;
     if (major > maxMajor) return `handsontable-version major must be at most ${maxMajor}; got ${major}`;
-    if (major < minMajor) return `handsontable-version major must be at least ${minMajor}; got ${major}`;
     return null;
   };
 
@@ -239,6 +241,34 @@ export function selectedReleaseMajor(version: string): number | null {
   // a bare `7940` as major 7940 rather than "not a release".
   if (validated.value.pkgPrNew) return null;
   return releaseMajor(validated.value.ref);
+}
+
+/** First release of each wrapper that is newer than core. */
+const WRAPPER_FIRST_RELEASE: Record<string, string> = {
+  "@handsontable/react-wrapper": "15.0.0",
+  "@handsontable/angular-wrapper": "16.0.0",
+  "@handsontable/vue3": "11.1.0",
+};
+
+/**
+ * Why `files` cannot run on `version`, or null when nothing rules it out. Lockstep pinning gives a
+ * wrapper core's version number, and below its first release that is a package npm does not have.
+ */
+export function unpublishedWrapperMessage(files: FilesMap, version: HandsontableVersionRef): string | null {
+  const core = version.pkgPrNew || isNextPrereleaseVersion(version.ref) ? null : semver.coerce(version.ref);
+  if (!core) return null;
+  let deps: Record<string, string>;
+  try {
+    deps = (JSON.parse(files["/package.json"] ?? "{}") as { dependencies?: Record<string, string> }).dependencies ?? {};
+  } catch {
+    return null;
+  }
+  for (const [name, first] of Object.entries(WRAPPER_FIRST_RELEASE)) {
+    if (name in deps && semver.lt(core, first)) {
+      return `This demo uses ${name}, which starts at ${first}, so it cannot run on Handsontable ${version.ref}.`;
+    }
+  }
+  return null;
 }
 
 /** True if `name` is a Handsontable package that should be version-pinned. */
@@ -374,7 +404,11 @@ export function applyHandsontableVersion(
  */
 function releaseMajor(ref: string): number | null {
   const trimmed = ref.trim();
-  if (ANY_NEXT_VERSION_RE.test(trimmed)) return null;
+  if (ANY_NEXT_VERSION_RE.test(trimmed)) {
+    // Nightlies of 12 to 14 (`14.6.2-next-<hash>-<date>`) are the old core their name says.
+    const printed = semver.parse(trimmed)?.major ?? 0;
+    return printed > 0 && printed < DEFAULT_MIN_MAJOR ? printed : null;
+  }
   const expanded = /^\d+$/.test(trimmed) ? `${trimmed}.0.0` : expandPartialNumericSemver(trimmed);
   const normalized = semver.valid(trimmed, { loose: true })
     ?? (expanded ? semver.valid(expanded, { loose: true }) : null);

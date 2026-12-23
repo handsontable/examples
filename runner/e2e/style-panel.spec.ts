@@ -627,6 +627,23 @@ test("a downgrade below the theme API takes the theme module back out", async ({
     .toHaveAttribute("aria-disabled", "true");
 });
 
+test("a version the starter is refused on leaves its theme alone", async ({ page }) => {
+  const drawer = await openPanelAtVersions(page, "/?example=react&v=18.0.0", ["18.0.0", "14.6.2"]);
+  await drawer.getByLabel("Colour scheme").selectOption("dark");
+  await expectApplied(page);
+  await page.getByRole("button", { name: "Theme builder", exact: true }).click();
+  await expect(page.locator(STYLE)).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("tooltip")).toBeHidden();
+
+  await pickFromMenu(page, "Handsontable version", "14.6.2");
+  await expect(page.getByText(/Could not load this example for Handsontable 14\.6\.2/)).toBeVisible();
+
+  const [, module] = themeModule(await workspaceFiles(page)) ?? [];
+  expect(module).toContain("handsontable/themes");
+  await expect(page.locator('span[title*="the custom theme was removed"]')).toBeHidden();
+});
+
 test("a bare major deep link cannot open the Style panel", async ({ page }) => {
   // `16` is a version `validateHandsontableVersion` accepts (coerced to 16.0.0)
   // and both `?v=` and the version pencil pass through verbatim. Reading the
@@ -647,12 +664,12 @@ test("a bare major deep link cannot open the Style panel", async ({ page }) => {
 
 test("a version the validator refuses cannot open the Style panel either", async ({ page }) => {
   // `selectedReleaseMajor` answers null for a ref the validator rejects, and null
-  // is the pass-through meant for `next`/pkg.pr.new builds — so a sub-floor deep
+  // is the pass-through meant for `next`/pkg.pr.new builds — so an out-of-range deep
   // link used to get a live Style button over a preview the mount guard refuses
   // to boot, and theming it would have written a module into a workspace that
   // cannot run at all.
   await stubShell(page);
-  await page.goto("/?example=react&v=14.0.0");
+  await page.goto("/?example=react&v=99.0.0");
 
   const style = page.getByRole("button", { name: "Theme builder", exact: true });
   await expect(style).toHaveAttribute("aria-disabled", "true");

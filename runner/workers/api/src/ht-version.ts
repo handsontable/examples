@@ -22,6 +22,7 @@ import {
   handsontableDependencyRef,
   pickLatestNextVersion,
   pinHandsontableFiles,
+  unpublishedWrapperMessage,
   validateHandsontableVersion,
 } from "@handsontable/demo-runtime";
 import type { Env } from "./env.js";
@@ -230,6 +231,8 @@ export async function resolveHandsontableVersion(env: Env, args: ResolveArgs): P
   // pkg.pr.new build and "17.6" into 17.6.0, which is what the pin needs.
   const version = validateHandsontableVersion(ref);
   if (!version.ok) return { ok: false, status: 400, message: version.message };
+  const unpublished = unpublishedWrapperMessage(args.files, version.value);
+  if (unpublished) return { ok: false, status: 400, message: unpublished };
 
   return { ok: true, ref: version.value.ref, files: pinHandsontableFiles(args.files, version.value) };
 }

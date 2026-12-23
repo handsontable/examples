@@ -291,7 +291,7 @@ Two details that made this reachable at all:
   not come back), so it is left alone here and wants its own ticket.
 
 Deliberately *not* the runner's `DEFAULT_MIN_MAJOR` (15, `packages/runtime/src/version.ts`):
-that floor is "cores we boot", this one is "cores with a theme API" — the same cut
+that floor is "cores we provide starters for", this one is "cores with a theme API" — the same cut
 line `pipeline/blank-starters.mjs` calls `isLegacyBucket`. `next` and pkg.pr.new
 refs pass, since `releaseMajor` answers `null` for them and they are post-18
 builds.

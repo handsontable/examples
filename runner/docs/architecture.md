@@ -169,8 +169,9 @@ lockstep to the requested version — before mount (Tier 1) or build (Tier 2).
 docs Pikaday recipe moved to — its name does not match the rule). Inputs accepted (ported from
 `render-ms`): semver (incl. npm-style partials like `17.0`), a bare pkg.pr.new
 numeric id, or a `https://pkg.pr.new/...` URL. Major capped at
-`HANDSONTABLE_MAX_MAJOR` (default 19). Supported wrapper range: majors 15–19
-(pre-15 used different wrapper package names — out of scope).
+`HANDSONTABLE_MAX_MAJOR` (default 19). Supported range: majors 15–19.
+Older majors are accepted but untested, and only for workspaces that bring their own
+files: no starter or docs bucket exists below 15 (ADR-0005).
 
 Per-framework wrapper map (pinned in lockstep with `handsontable`):
 

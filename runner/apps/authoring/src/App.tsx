@@ -25,6 +25,7 @@ import {
   planDocsBucket,
   resolveStarterBucket,
   selectedReleaseMajor,
+  unpublishedWrapperMessage,
   validateHandsontableVersion,
   type CatalogEntry,
   type DemoRuntime,
@@ -152,7 +153,7 @@ const FW_DOCS: Record<string, string> = {
  * imports and the preview fails to compile (DEV-2560).
  *
  * Deliberately not the runner's `DEFAULT_MIN_MAJOR` (15): that floor is "cores
- * we boot", this one is "cores with a theme API". It is the same cut line
+ * we provide starters for", this one is "cores with a theme API". It is the same cut line
  * `pipeline/blank-starters.mjs` calls `isLegacyBucket`. */
 const THEME_API_MIN_MAJOR = 17;
 
@@ -1189,7 +1190,7 @@ function Authoring({
   const themingSupported = (() => {
     // A ref the validator refuses is not themeable either. `selectedReleaseMajor`
     // answers null for one — the same null that waves prereleases through — so
-    // without this a `?v=14.0.0` deep link gets a live Style button over a preview
+    // without this a `?v=99.0.0` deep link gets a live Style button over a preview
     // the mount guard refuses to boot.
     if (!validateHandsontableVersion(version).ok) return false;
     const major = selectedReleaseMajor(version);
@@ -1202,7 +1203,7 @@ function Authoring({
    *  A narrower question than `themingSupported`, and the two must not be
    *  conflated (review, PR #241). A ref the validator refuses is not themeable
    *  either, but it is not a pre-17 core: a half-typed version in the pencil, a
-   *  legacy `latest` sentinel on a saved row (DEV-2565), a `?v=14.0.0` typo. The
+   *  legacy `latest` sentinel on a saved row (DEV-2565), a `?v=99.0.0` typo. The
    *  preview refuses to boot on all three, and taking a theme out of the
    *  workspace over any of them is destroying files to fix nothing.
    *
@@ -1275,8 +1276,16 @@ function Authoring({
   // remount that a version change triggers reads it; below the mount effect the
   // broken module gets compiled once and only then repaired, which is the very
   // event this fixes.
+  //
+  // Not on a catalog example whose version has no bucket (14.6.2): that preview is
+  // refused, so removing the theme would edit files to fix nothing.
+  const ownsItsFiles = savedId !== null
+    || (importPhase !== "idle" && starterGen === importStarterGenRef.current);
+  const refusedByBucket = !ownsItsFiles && selectedReleaseMajor(version) !== null && (docsPath
+    ? planDocsBucket({ selectedVersion: version, nextVersion, bucketKeys: docsBuckets }).kind === "absent"
+    : resolveStarterBucket({ selectedVersion: version, nextVersion, bucketKeys: catalog.buckets }) === null);
   useEffect(() => {
-    if (!belowThemeApi) return;
+    if (!belowThemeApi || refusedByBucket) return;
     if (!hasWiredTheme(filesRef.current)) return;
     let next = filesRef.current;
     for (const change of buildResetChanges(next)) {
@@ -1305,7 +1314,7 @@ function Authoring({
     // run, not an edit the visitor made. Dirtying it would light up `Save •` on
     // a shared demo nobody has touched.
     setThemeRemoved(true);
-  }, [belowThemeApi, files]);
+  }, [belowThemeApi, refusedByBucket, files]);
   /** Edit info (`114:24410`), opened from the BOX INFO pencil. Replaces the two
    *  bare inputs T2 had to park in the authed action bar for want of a frame.
    *
@@ -2248,8 +2257,10 @@ function Authoring({
     }
 
     if (sourceLoadedRef.current && entry.framework === framework) {
+      // Both branches keep the open files, so a refusal of the version before this one ends here.
       // Same bucket: re-pin the open workspace in place.
       if (activeStarterBucketRef.current === bucket) {
+        setStarterRuntimeBlocked(false);
         const pinned = pinHandsontableFiles(filesRef.current, version);
         filesRef.current = pinned;
         setFiles(pinned);
@@ -2258,6 +2269,7 @@ function Authoring({
       // Crossing buckets with unsaved edits: keep the edited files (re-pinned)
       // rather than discarding work for a snapshot swap — the docs behaviour.
       if (dirtyRef.current) {
+        setStarterRuntimeBlocked(false);
         const pinned = pinHandsontableFiles(filesRef.current, version);
         filesRef.current = pinned;
         setFiles(pinned);
@@ -2517,6 +2529,26 @@ function Authoring({
       setRetryable(false);
       return;
     }
+    // The bucket effects above refuse this version too, but their blocked flag is only seen by the
+    // next render, and booting in this one would replace their message.
+    if (refusedByBucket) {
+      setStatus("error");
+      setErrorMessage(docsPath
+        ? docsBucketAbsentMessage(
+            version,
+            planDocsBucket({ selectedVersion: version, nextVersion, bucketKeys: docsBuckets }).suggestion,
+          )
+        : `Could not load this example for Handsontable ${version}. Try another version.`);
+      setRetryable(false);
+      return;
+    }
+    const unpublished = unpublishedWrapperMessage(filesRef.current, v.value);
+    if (unpublished) {
+      setStatus("error");
+      setErrorMessage(unpublished);
+      setRetryable(false);
+      return;
+    }
     setRetryable(true);
     setStatus("booting");
     setBootLog("");
@@ -2657,7 +2689,7 @@ function Authoring({
     };
     // mountGen forces a remount when files are replaced (example switch or fork/edit load);
     // retryGen when the user asks for one from the error card.
-  }, [iframeEl, entry, version, mountGen, retryGen, sourceLoaded, docsNotFound, docsRuntimeBlocked, starterRuntimeBlocked, versionPending, docsPath]);
+  }, [iframeEl, entry, version, mountGen, retryGen, sourceLoaded, docsNotFound, docsRuntimeBlocked, starterRuntimeBlocked, versionPending, docsPath, refusedByBucket]);
 
   /** "Restart preview" — mount a fresh runtime from the current (edited) sources.
    *

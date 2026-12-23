@@ -4,6 +4,7 @@ import {
   applyHandsontableCss,
   pickLatestNextVersion,
   selectedReleaseMajor,
+  unpublishedWrapperMessage,
   validateHandsontableVersion,
 } from "../packages/runtime/dist/version.js";
 
@@ -89,33 +90,68 @@ test("leaves files unchanged without a matching HTML entry or for pkg.pr.new ver
   }
 });
 
-// DEV-2102 / ADR-0021 decision 10: majors below 15 were never empirically
-// verified, so validateHandsontableVersion rejects them by default — the same
-// floor GET /api/versions already enforces, now also covering direct
-// session/API calls that bypass the version dropdown.
-test("rejects majors below the default floor (15)", () => {
-  for (const value of ["14.5.0", "14", "14.2", "0.0.1"]) {
-    const result = validateHandsontableVersion(value);
-    assert.equal(result.ok, false, `expected ${value} to be rejected`);
-    assert.match(result.message, /must be at least 15/);
+// A workspace that brings its own files brings its own version (ADR-0005): the
+// supported floor belongs to the picker and the generated buckets, not here.
+test("accepts majors below the supported floor", () => {
+  for (const [value, ref] of [["14.6.2", "14.6.2"], ["14", "14.0.0"], ["12.3", "12.3.0"], ["0.38.1", "0.38.1"]]) {
+    assert.deepEqual(validateHandsontableVersion(value), { ok: true, value: { ref, pkgPrNew: false } });
   }
 });
 
-test("accepts majors within the default 15-19 range", () => {
+test("rejects major 1, which was never published", () => {
+  for (const value of ["1", "1.8", "1.8.1"]) {
+    const result = validateHandsontableVersion(value);
+    assert.equal(result.ok, false, `expected ${value} to be rejected`);
+    assert.match(result.message, /1\.x was never published/);
+  }
+});
+
+test("a nightly of an old line is that old core, not a post-release build", () => {
+  const ref = "14.6.2-next-46456fc-20250207";
+  assert.equal(selectedReleaseMajor(ref), 14);
+  const html = '<link rel="stylesheet" href="https://unpkg.com/handsontable@14.0.0/dist/handsontable.full.min.css">';
+  const out = applyHandsontableCss({ "/index.html": html }, { ref, pkgPrNew: false });
+  assert.match(out["/index.html"], /handsontable\.full\.min\.css/, "14 has no injected styles, so the link must stay");
+});
+
+test("names the wrapper that has no release at the requested version", () => {
+  const files = (name) => ({ "/package.json": JSON.stringify({ dependencies: { handsontable: "19.0.0", [name]: "19.0.0" } }) });
+  const at = (ref, pkgPrNew = false) => ({ ref, pkgPrNew });
+  const message = unpublishedWrapperMessage;
+  assert.match(message(files("@handsontable/react-wrapper"), at("14.6.2")), /react-wrapper, which starts at 15\.0\.0/);
+  assert.match(message(files("@handsontable/angular-wrapper"), at("15.3.0")), /angular-wrapper/);
+  assert.match(message(files("@handsontable/vue3"), at("11.0.0")), /vue3/);
+  assert.equal(message(files("@handsontable/react-wrapper"), at("15.0.0")), null);
+  assert.equal(message(files("@handsontable/vue3"), at("11.1.0")), null);
+  assert.equal(message(files("@handsontable/react"), at("12.4.0")), null);
+  assert.equal(message(files("@handsontable/react-wrapper"), at("0.0.0-next-64139ae-20260219")), null);
+  assert.equal(message(files("@handsontable/react-wrapper"), at("7940", true)), null);
+  assert.equal(message({ "/package.json": "{" }, at("14.6.2")), null);
+});
+
+test("rejects majors above the ceiling", () => {
+  for (const value of ["20.0.0", "20", "99.99.99"]) {
+    const result = validateHandsontableVersion(value);
+    assert.equal(result.ok, false, `expected ${value} to be rejected`);
+    assert.match(result.message, /must be at most 19/);
+  }
+});
+
+test("accepts majors within the supported 15-19 range", () => {
   for (const value of ["15.0.0", "17.1", "19"]) {
     const result = validateHandsontableVersion(value);
     assert.equal(result.ok, true, `expected ${value} to be accepted`);
   }
 });
 
-test("pkg.pr.new refs bypass the floor (and ceiling) check", () => {
+test("pkg.pr.new refs bypass the ceiling check", () => {
   assert.equal(validateHandsontableVersion("1234").ok, true);
   assert.equal(validateHandsontableVersion("https://pkg.pr.new/handsontable@abc123").ok, true);
 });
 
-test("custom minMajor/maxMajor override the defaults", () => {
-  assert.equal(validateHandsontableVersion("14.0.0", 19, 10).ok, true);
-  assert.equal(validateHandsontableVersion("9.0.0", 19, 10).ok, false);
+test("a custom maxMajor overrides the default", () => {
+  assert.equal(validateHandsontableVersion("20.0.0", 20).ok, true);
+  assert.equal(validateHandsontableVersion("19.0.0", 18).ok, false);
 });
 
 // The npm `next` dist-tag went stale on 2026-02-19 while nightlies kept
@@ -167,6 +203,9 @@ test("selectedReleaseMajor reads the major off the validated ref, partials inclu
   assert.equal(selectedReleaseMajor("16"), 16);
   assert.equal(selectedReleaseMajor("16.2"), 16);
   assert.equal(selectedReleaseMajor(" 18.0.0 "), 18);
+  // Below the supported floor is still a comparable major: null here would hand
+  // an old core the pass-through meant for prereleases.
+  assert.equal(selectedReleaseMajor("14.6.2"), 14);
 });
 
 test("selectedReleaseMajor answers null only for refs carrying no comparable semver", () => {
@@ -178,9 +217,9 @@ test("selectedReleaseMajor answers null only for refs carrying no comparable sem
   assert.equal(selectedReleaseMajor("7940"), null);
   assert.equal(selectedReleaseMajor("https://pkg.pr.new/handsontable@7940"), null);
   // Anything the validator refuses has no major to report — a range, a dist-tag,
-  // a major under the floor, junk.
+  // a major over the ceiling, junk.
   assert.equal(selectedReleaseMajor("^17.0.0"), null);
   assert.equal(selectedReleaseMajor("latest"), null);
-  assert.equal(selectedReleaseMajor("14.0.0"), null);
+  assert.equal(selectedReleaseMajor("20.0.0"), null);
   assert.equal(selectedReleaseMajor(""), null);
 });

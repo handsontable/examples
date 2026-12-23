@@ -110,7 +110,8 @@ and stalled `wrangler deploy` ~1 h in `exporting layers` (norm ~8 min).
   the binding constraint.
 - The three copies of the major floor (`version.ts` `DEFAULT_MIN_MAJOR`,
   `import.mjs` `MIN_BUCKET_MAJOR`, `import-starters.yml` `MIN_MAJOR`) must
-  move together; each site cross-references the others.
+  move together; each site cross-references the others. They bound the picker and
+  the buckets only; the version validator has no floor (ADR-0005).
 - Writing to a `prod-examples/**` branch is production-adjacent: it
   regenerates a served bucket on merge of the generated PR. Branch pushes go
   through per-round PRs for review.

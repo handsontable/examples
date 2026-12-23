@@ -196,6 +196,7 @@ test("htMajorOf reads a release version's major, a next prerelease as next, and 
   assert.equal(htMajorOf("19.0.0-next.1"), "next");
   assert.equal(htMajorOf("0.0.0-next-abc123-20260101"), "next");
   assert.equal(htMajorOf("https://pkg.pr.new/handsontable/handsontable@7940"), "next");
+  assert.equal(htMajorOf("14.6.2"), "none"); // outside the closed set, and not a prerelease
   assert.equal(htMajorOf(null), "none");
   assert.equal(htMajorOf(undefined), "none");
 });
