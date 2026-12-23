@@ -447,7 +447,7 @@ export class SandpackRuntime implements DemoRuntime {
     // `this.files` always holds the authored sources; parcel's compiled view is
     // derived from it on every (re)build and never fed back into the editor.
     this.files = sanitizeHtml(ensureSandpackDeps(pinned));
-    const sandbox = await this.sandboxFiles();
+    const sandbox = await this.sandboxFiles({ mount: true });
     // What the bundler is about to hold, for `pushUpdate`'s no-op check.
     this.published = sandbox;
     return this.setupFrom(sandbox);
@@ -463,12 +463,12 @@ export class SandpackRuntime implements DemoRuntime {
    * otherwise. Shims are cached per package version, so streaming edits only
    * pay for them once.
    */
-  private sandboxFiles(): Promise<FilesMap> | FilesMap {
+  private sandboxFiles({ mount = false } = {}): Promise<FilesMap> | FilesMap {
     // Before the pre-transpile: the JSX placeholder is a comment inside the opening
     // tag, and babel drops it.
     const source = injectPreviewLicenseKey(this.files);
     return this.env === "parcel"
-      ? transpileFilesForParcel(source).then(applyDepShims).then((f) => this.withInjections(f))
+      ? transpileFilesForParcel(source).then((f) => applyDepShims(f, { mount })).then((f) => this.withInjections(f))
       : this.withInjections(source);
   }
 

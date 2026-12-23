@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { Parser } from "acorn";
-import { applyDepShims, DEP_SHIMS, handsontableIsUnbundled, handsontableNeedsScan, isPkgPrNewHandsontable } from "../packages/runtime/dist/dep-shims.js";
+import { applyDepShims, DEP_SHIMS, handsontableNeedsScan, isPkgPrNewHandsontable } from "../packages/runtime/dist/dep-shims.js";
 
 // DEV-2129 follow-up: the parcel bundler's babel 6 also parses dependency
 // files under /node_modules, so any dep whose published dist uses post-ES2017
@@ -281,20 +281,24 @@ test("a failed tarball download is not cached: the next mount retries", async ()
   assert.ok(out["/node_modules/handsontable/shortcuts/manager.js"]);
 });
 
-// ---- Handsontable 8.3-12: modules the bundler would otherwise request one at a time ----
+// ---- releases the bundler's packager answers incompletely ----
 
-/** fetch stub serving each registry tarball in `packages` (`{ name: tree }`), at any version. */
-function registryFetch(packages, requested = []) {
+const PACKAGER_URL = /^https:\/\/prod-packager-packages\.codesandbox\.io\/v2\/packages\/handsontable\//;
+const packagerAnswer = (bytes) => new Response(new Uint8Array(bytes));
+const INCOMPLETE = 60_000;
+const COMPLETE = 2_000_000;
+
+/** fetch stub: the packager answers with `answer` bytes, the registry with a tarball per `packages` entry. */
+function releaseFetch({ answer = INCOMPLETE, packages = {}, requested = [] }) {
   return async (url) => {
     requested.push(url);
+    if (PACKAGER_URL.test(url)) return packagerAnswer(answer);
     const name = /^https:\/\/registry\.npmjs\.org\/([^/]+)\/-\//.exec(url)?.[1];
-    if (!packages[name]) return { ok: false, status: 503, arrayBuffer: async () => new ArrayBuffer(0) };
-    const buf = tgz(packages[name]);
-    return { ok: true, status: 200, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) };
+    return packages[name] ? new Response(tgz(packages[name])) : new Response(null, { status: 503 });
   };
 }
 
-const UNBUNDLED = {
+const PACKAGES = {
   handsontable: {
     "index.mjs": 'import "core-js/modules/es.array.push.js";\nimport "./plugins/filters/filters.mjs";\n',
     "index.js": "require('./plugins/filters/filters.js');\n",
@@ -306,15 +310,16 @@ const UNBUNDLED = {
     "full/index.js": "module.exports = 2;\n",
   },
 };
+const at = (file) => `/node_modules/handsontable/${file}`;
+const shadows = (out) => Object.keys(out).filter((k) => k.startsWith("/node_modules/")).sort();
 
-test("an unbundled release gets all its modules, and the core-js files they import, from two tarballs", async () => {
+test("a release the packager answers incompletely gets its modules, and their core-js, from tarballs", async () => {
   const requested = [];
   const files = filesWithDeps({ handsontable: "12.4.0" });
-  const fetchImpl = registryFetch(UNBUNDLED, requested);
-  const out = await applyDepShims(files, { fetchImpl });
+  const fetchImpl = releaseFetch({ packages: PACKAGES, requested });
+  const out = await applyDepShims(files, { fetchImpl, mount: true });
 
-  const at = (file) => `/node_modules/handsontable/${file}`;
-  assert.deepEqual(Object.keys(out).filter((k) => k.startsWith("/node_modules/")).sort(), [
+  assert.deepEqual(shadows(out), [
     at("core-js/internals/export.js"),
     at("core-js/modules/es.array.push.js"),
     at("index.mjs"),
@@ -329,21 +334,61 @@ test("an unbundled release gets all its modules, and the core-js files they impo
   assert.equal(out["/package.json"], files["/package.json"]);
 
   await applyDepShims({ ...files, "/src/a.js": "1;" }, { fetchImpl });
-  assert.equal(requested.length, 2, "an edit does not download again");
+  assert.equal(requested.length, 3, "an edit does not ask again");
 });
 
-test("a failed download leaves an unbundled release to the bundler, and the next mount retries", async () => {
+test("modern syntax in those modules is compiled for babel 6", async () => {
+  const source = "export const a = (o) => o?.b ?? 1;\nexport function f() { try { a(); } catch { return { ...a }; } }\n";
+  const requested = [];
+  const out = await applyDepShims(filesWithDeps({ handsontable: "16.0.1" }), {
+    fetchImpl: releaseFetch({ packages: { handsontable: { "index.mjs": source } }, requested }),
+    mount: true,
+  });
+  assert.doesNotMatch(out[at("index.mjs")], /\?\?|\?\.|catch ?\{|\.\.\./);
+  assert.match(out[at("index.mjs")], /export/);
+  assert.ok(!requested.some((url) => url.includes("core-js")), "core-js is only fetched when imported");
+});
+
+test("a release the packager answers completely is left alone", async () => {
+  const requested = [];
+  const files = filesWithDeps({ handsontable: "17.1.0" });
+  assert.deepEqual(await applyDepShims(files, { fetchImpl: releaseFetch({ answer: COMPLETE, packages: PACKAGES, requested }), mount: true }), files);
+  assert.equal(requested.length, 1);
+});
+
+test("an edit never asks the packager", async () => {
+  const requested = [];
+  const files = filesWithDeps({ handsontable: "9.0.2" });
+  assert.deepEqual(await applyDepShims(files, { fetchImpl: releaseFetch({ packages: PACKAGES, requested }) }), files);
+  assert.deepEqual(requested, []);
+});
+
+test("a failed download leaves the release to the bundler, is not repeated by edits, and is retried on a mount", async () => {
+  const requested = [];
   const files = filesWithDeps({ handsontable: "11.1.0" });
-  const { handsontable } = UNBUNDLED;
-  assert.deepEqual(await applyDepShims(files, { fetchImpl: registryFetch({ handsontable }) }), files);
-  const out = await applyDepShims(files, { fetchImpl: registryFetch(UNBUNDLED) });
-  assert.ok(out["/node_modules/handsontable/index.mjs"]);
+  const down = releaseFetch({ packages: { handsontable: PACKAGES.handsontable }, requested });
+  assert.deepEqual(await applyDepShims(files, { fetchImpl: down, mount: true }), files);
+  const afterMount = requested.length;
+  const up = releaseFetch({ packages: PACKAGES, requested });
+  assert.deepEqual(await applyDepShims(files, { fetchImpl: up }), files);
+  assert.equal(requested.length, afterMount);
+  assert.ok((await applyDepShims(files, { fetchImpl: up, mount: true }))[at("index.mjs")]);
 });
 
-test("only exact releases from 8.3 to 12 count as unbundled", () => {
-  for (const v of ["8.3.0", "8.4.0", "9.0.2", "10.0.0", "12.4.0"]) assert.equal(handsontableIsUnbundled(v), true, v);
-  for (const v of ["7.4.2", "8.2.0", "13.0.0", "18.1.4", "^12.4.0", "12", "12.4.0-beta.1", "https://pkg.pr.new/handsontable@12345"])
-    assert.equal(handsontableIsUnbundled(v), false, v);
+test("a stalled packager or registry does not hold the mount", async (t) => {
+  const timeouts = [];
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    timeouts.push(ms);
+    return AbortSignal.abort(new DOMException("timed out", "TimeoutError"));
+  });
+  const stall = (signal) =>
+    new Promise((_, reject) => (signal?.aborted ? reject(signal.reason) : signal?.addEventListener("abort", () => reject(signal.reason))));
+  const files = filesWithDeps({ handsontable: "10.0.0" });
+  assert.deepEqual(await applyDepShims(files, { fetchImpl: (_, init) => stall(init?.signal), mount: true }), files);
+  const registryStalls = (url, init) => (PACKAGER_URL.test(url) ? Promise.resolve(packagerAnswer(INCOMPLETE)) : stall(init?.signal));
+  const other = filesWithDeps({ handsontable: "10.0.1" });
+  assert.deepEqual(await applyDepShims(other, { fetchImpl: registryStalls, mount: true }), other);
+  assert.equal(timeouts.length, 3, "every request carries a time limit");
 });
 
 // The boundary is read from the shim's own constant, not typed here: the weekly re-pin moves it
@@ -369,12 +414,11 @@ test("scans prereleases and versions newer than the last verified stable, nothin
   for (const v of clean) assert.equal(handsontableNeedsScan(v), false, v);
 });
 
-test("does not download anything for a verified-clean stable version", async () => {
-  const fetchImpl = async () => {
-    throw new Error("must not fetch");
-  };
+test("does not download the tarball for a verified-clean stable version", async () => {
+  const requested = [];
   const files = filesWithDeps({ handsontable: KNOWN_GOOD });
-  assert.deepEqual(await applyDepShims(files, { fetchImpl }), files);
+  assert.deepEqual(await applyDepShims(files, { fetchImpl: releaseFetch({ answer: COMPLETE, requested }), mount: true }), files);
+  assert.ok(requested.every((url) => PACKAGER_URL.test(url)), requested.join());
 });
 
 // DEV-3338: a pkg.pr.new build is a URL dependency, so the bundler fetches the tarball itself

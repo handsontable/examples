@@ -219,56 +219,95 @@ function shimHandsontable(version: string, fetchImpl: typeof fetch): Promise<Rec
   return cached;
 }
 
-// Handsontable 8.3-12: the bundler's packager answers with `index.mjs` alone, so the bundler requests
-// every other module, and every core-js module those import, one at a time: about 700 requests, 30 s
-// and more when the CDN is cold. Two registry tarballs carry the same files. Their syntax is old
-// enough for babel 6, so nothing is transpiled.
-//
+// The bundler gets a package from CodeSandbox's packager as one JSON of all its modules. For some
+// Handsontable releases (8.3 to 12, and 18.1.4) that answer holds `index.mjs` and little else. The
+// bundler then requests every other module by itself, about 700 requests, and without the packager's
+// metadata it parses them with babel 6, which modern syntax breaks. For those releases the modules
+// come from the registry tarball instead. A release past HOT_LAST_KNOWN_GOOD is not checked: its
+// blocking files are shadowed anyway.
+const PACKAGER = "https://prod-packager-packages.codesandbox.io/v2/packages";
+/** Incomplete answers stay under 200 KB; complete ones are over 2 MB. */
+const COMPLETE_ANSWER_BYTES = 512 * 1024;
+const PACKAGER_TIMEOUT_MS = 5_000;
+const TARBALL_TIMEOUT_MS = 20_000;
+
+/** True when the packager's answer ends early. Reads no further than it needs to tell, and any
+ *  failure counts as complete, which leaves the release to the bundler. */
+async function packagerAnswerIsIncomplete(version: string, fetchImpl: typeof fetch): Promise<boolean> {
+  try {
+    const res = await fetchImpl(`${PACKAGER}/handsontable/${version}.json`, {
+      signal: AbortSignal.timeout(PACKAGER_TIMEOUT_MS),
+    });
+    if (!res.ok || !res.body) return false;
+    const reader = res.body.getReader();
+    let bytes = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return true;
+      bytes += value.byteLength;
+      if (bytes >= COMPLETE_ANSWER_BYTES) {
+        void reader.cancel().catch(() => {});
+        return false;
+      }
+    }
+  } catch {
+    return false;
+  }
+}
+
 // core-js goes inside the Handsontable folder and is imported by relative path: the bundler's own
 // babel-runtime brings core-js 2, so it resolves a bare `core-js` import from Handsontable to an
 // alias path that a shadow file cannot name in advance.
 const CORE_JS_VERSION = "3.30.2";
 const CORE_JS_DIR = "core-js";
-
-/** Exact releases the packager leaves unbundled: from 8.3, the first with `.mjs` files, to 12. */
-export function handsontableIsUnbundled(version: string): boolean {
-  return /^(?:8\.[3-9]|(?:9|10|11|12)\.\d+)\.\d+$/.test(version);
-}
-
-const treeCache = new Map<string, Promise<Record<string, string>>>();
+/** Releases before this one are published in syntax babel 6 parses as is. */
+const MODERN_SYNTAX_MAJOR = 13;
 
 async function registryFiles(pkg: string, version: string, path: RegExp, fetchImpl: typeof fetch): Promise<Record<string, string>> {
-  const res = await fetchImpl(`${REGISTRY}/${pkg}/-/${pkg}-${version}.tgz`);
+  const res = await fetchImpl(`${REGISTRY}/${pkg}/-/${pkg}-${version}.tgz`, {
+    signal: AbortSignal.timeout(TARBALL_TIMEOUT_MS),
+  });
   if (!res.ok) throw new Error(`${pkg}@${version} tarball returned ${res.status}`);
   return untar(await gunzip(await res.arrayBuffer()), path);
 }
 
-/** Every module of an unbundled release, by package-relative path. Empty when a download fails: the
- *  bundler still finds each file by itself, only slower. */
-async function unbundledTree(version: string, fetchImpl: typeof fetch): Promise<Record<string, string>> {
-  let cached = treeCache.get(version);
-  if (!cached) {
-    cached = (async () => {
-      const [hot, coreJs] = await Promise.all([
-        registryFiles("handsontable", version, /\.mjs$/, fetchImpl),
-        registryFiles("core-js", CORE_JS_VERSION, /^(?:modules|internals)\/.*\.js$/, fetchImpl),
-      ]);
-      const out: Record<string, string> = {};
-      for (const [file, code] of Object.entries(hot)) {
-        const toRoot = "../".repeat(file.split("/").length - 1) || "./";
-        out[file] = code.replace(/(["'])core-js\//g, `$1${toRoot}${CORE_JS_DIR}/`);
-      }
-      for (const [file, code] of Object.entries(coreJs)) out[`${CORE_JS_DIR}/${file}`] = code;
-      return out;
+/** Every ES module of a release, by package-relative path, ready for babel 6. */
+async function moduleTree(version: string, fetchImpl: typeof fetch): Promise<Record<string, string>> {
+  const hot = await registryFiles("handsontable", version, /\.mjs$/, fetchImpl);
+  const modern = Number(version.split(".")[0]) >= MODERN_SYNTAX_MAJOR;
+  const out: Record<string, string> = {};
+  let usesCoreJs = false;
+  await timeSliced(Object.entries(hot), async ([file, source]) => {
+    const toRoot = "../".repeat(file.split("/").length - 1) || "./";
+    const code = source.replace(/(["'])core-js\//g, `$1${toRoot}${CORE_JS_DIR}/`);
+    if (code !== source) usesCoreJs = true;
+    out[file] = modern ? await transpileDependencyDist(code, file) : code;
+  });
+  if (usesCoreJs) {
+    const coreJs = await registryFiles("core-js", CORE_JS_VERSION, /^(?:modules|internals)\/.*\.js$/, fetchImpl);
+    for (const [file, code] of Object.entries(coreJs)) out[`${CORE_JS_DIR}/${file}`] = code;
+  }
+  return out;
+}
+
+/** Shadow modules per version: null once a download failed. */
+const completedCache = new Map<string, Promise<Record<string, string> | null>>();
+
+/** The modules the packager left out of `version`, or none when it left out nothing. A failed download
+ *  also gives none, since the bundler can often find the files by itself. Only a mount asks, or asks
+ *  again after a failure: an edit reuses the answer, so it neither waits for the network nor swaps
+ *  the modules under a running preview. */
+async function missingModules(version: string, fetchImpl: typeof fetch, mount: boolean): Promise<Record<string, string>> {
+  let modules = await completedCache.get(version);
+  if (mount && !modules) {
+    const asked = (async () => {
+      if (!(await packagerAnswerIsIncomplete(version, fetchImpl))) return {};
+      return moduleTree(version, fetchImpl).catch(() => null);
     })();
-    treeCache.set(version, cached);
+    completedCache.set(version, asked);
+    modules = await asked;
   }
-  try {
-    return await cached;
-  } catch {
-    treeCache.delete(version);
-    return {};
-  }
+  return modules ?? {};
 }
 
 /** Transpiled dist cache, keyed by `<pkg>@<version>/<file>` — shims are immutable per version. */
@@ -301,10 +340,11 @@ function fetchAndTranspile(
 /**
  * Inject transpiled dist shims for every DEP_SHIMS package present in the
  * sandbox package.json. Returns the input map unchanged when nothing to shim.
+ * `mount` marks a first compile rather than an edit; see `missingModules`.
  */
 export async function applyDepShims(
   files: FilesMap,
-  opts: { fetchImpl?: typeof fetch } = {},
+  opts: { fetchImpl?: typeof fetch; mount?: boolean } = {},
 ): Promise<FilesMap> {
   const raw = files["/package.json"];
   if (raw === undefined) return files;
@@ -319,8 +359,8 @@ export async function applyDepShims(
   const hotVersion = deps.handsontable;
   const shimHot =
     typeof hotVersion === "string" && (isPkgPrNewHandsontable(hotVersion) || handsontableNeedsScan(hotVersion));
-  const unbundled = typeof hotVersion === "string" && handsontableIsUnbundled(hotVersion);
-  if (!targets.length && !shimHot && !unbundled) return files;
+  const checkPackager = typeof hotVersion === "string" && !shimHot && /^\d+\.\d+\.\d+$/.test(hotVersion);
+  if (!targets.length && !shimHot && !checkPackager) return files;
 
   const fetchImpl = opts.fetchImpl ?? fetch;
   const out: FilesMap = { ...files };
@@ -328,9 +368,9 @@ export async function applyDepShims(
     const tree = await shimHandsontable(hotVersion, fetchImpl);
     for (const [file, code] of Object.entries(tree)) out[`/node_modules/handsontable/${file}`] = code;
   }
-  if (unbundled) {
-    const tree = await unbundledTree(hotVersion, fetchImpl);
-    for (const [file, code] of Object.entries(tree)) out[`/node_modules/handsontable/${file}`] = code;
+  if (checkPackager) {
+    const modules = await missingModules(hotVersion, fetchImpl, opts.mount ?? false);
+    for (const [file, code] of Object.entries(modules)) out[`/node_modules/handsontable/${file}`] = code;
   }
   await Promise.all(
     targets.map(async (pkg) => {
