@@ -13,8 +13,18 @@ Port that logic to `applyHandsontableVersion(files, version)`: pin core
 `@handsontable/pikaday` (upstream `pikaday`, which docs examples migrate to,
 falls outside the rule anyway). Accept semver (incl. npm partials), a bare pkg.pr.new id,
 or a `pkg.pr.new` URL. Cap major at `HANDSONTABLE_MAX_MAJOR` (default 19).
-Supported wrapper range: majors 15–19 (pre-15 used different wrapper package
-names — out of scope).
+Supported range: majors 15–19.
+
+**Amendment: 15 is a content floor, not a version gate.** The validator accepts
+any older major, so a payload, an import or a saved demo runs on the core its
+own `package.json` names. Starters and docs examples stay at 15 and up because
+no bucket exists below it, and `/api/versions` lists from 15. The ceiling stays:
+it is what tells a major from a pkg.pr.new id. Limits below 15:
+
+- Lockstep pinning assumes the wrapper shares core's version number. The
+  `@handsontable/react`, `angular` and `vue` wrappers do from 8.4.0; an older
+  wrapper demo is pinned to a version that may not exist.
+- A framework's own `minCoreMajor` (`config/frameworks.json`) still applies.
 
 ## Consequences
 - Amended by ADR-0036: this ADR defines what a version *is*; the API — not only

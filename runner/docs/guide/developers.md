@@ -48,11 +48,13 @@ The version input accepts four things, and resolves them before the demo is buil
 The rewrite covers **every** dependency whose package name contains `handsontable`
 except `@handsontable/pikaday` — core and the framework wrapper together — so a React
 or Vue demo gets the matching wrapper build rather than a mismatched pair. Supported
-majors are **15–19**; anything outside that is refused rather than half-working.
+majors are **15–19**: starters, documentation examples and the version list start at 15.
+A demo that brings its own files (a payload, an import, a saved demo) can run on an
+older major, untested by us. Anything above 19 is refused.
 
 Two edges worth knowing:
 
-- **A bare integer is only a PR ref from 1000 up.** `15`–`19` are read as majors —
+- **A bare integer is only a PR ref from 1000 up.** `19` and below are read as majors —
   `18` means 18.0.0 — and `20`–`999` are refused outright rather than guessed at.
   Real Handsontable PR numbers are five digits, so this only bites on toy input.
 - **The build has to exist.** If CI has not published yet, or the PR comes from a fork

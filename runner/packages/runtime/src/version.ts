@@ -5,7 +5,8 @@
 // Rule: rewrite every dependency whose package name
 // contains "handsontable" EXCEPT `@handsontable/pikaday` to the requested
 // version (or a pkg.pr.new URL). This pins core `handsontable` and its framework
-// wrapper in lockstep. Supported Handsontable major range: 15-19.
+// wrapper in lockstep. Majors 15-19 are supported (starters, docs, picker); an
+// older one is accepted when the workspace brings its own files.
 //
 // Upstream `pikaday` — which the docs Pikaday recipe uses on every docs branch
 // after DEV-2180 — needs no entry here: its name does not contain "handsontable",
@@ -16,17 +17,18 @@ import semver from "semver";
 import type { FilesMap, HandsontableVersionRef } from "./types.js";
 
 export const DEFAULT_MAX_MAJOR = 19;
-// Empirically verified range is 15-19 (DEV-2102 / ADR-0021 decision 10); majors
-// below 15 have never been tested against current starters/wrappers and stay
-// out of scope. Previously only the UI-facing GET /api/versions listing
-// enforced this floor — a direct session/API call bypassing the version
-// dropdown could still request an untested major like 14.
+/**
+ * Oldest major we provide content for: the version picker lists from here, and
+ * starter buckets start here (`MIN_BUCKET_MAJOR` in pipeline/import.mjs).
+ * `validateHandsontableVersion` deliberately does not enforce it — a payload, an
+ * import or a saved demo carries its own files, so it may run on an older core.
+ */
 export const DEFAULT_MIN_MAJOR = 15;
 const MIN_BARE_NUMERIC_PKG_PR_NEW_REF = 1000;
 // Prerelease build published under the npm `next` dist-tag, e.g.
 // "0.0.0-next-64139ae-20260219" (commit hash + build date). Its major is
 // always 0 under plain semver parsing, so it must bypass the major-range
-// check below rather than being rejected as "major must be at least 15".
+// comparisons rather than being read as the oldest core.
 const NEXT_PRERELEASE_RE = /^0\.0\.0-next-[0-9a-f]+-\d{8}$/i;
 
 /**
@@ -155,12 +157,11 @@ export type ValidationResult =
 /**
  * Validate a `handsontable-version` input: semver (loose, npm-style partials like
  * "17.0"), a bare pkg.pr.new numeric id, or a https://pkg.pr.new/... URL. Enforces
- * major <= maxMajor for real semver.
+ * major <= maxMajor for real semver. There is no lower bound: see DEFAULT_MIN_MAJOR.
  */
 export function validateHandsontableVersion(
   value: unknown,
   maxMajor: number = DEFAULT_MAX_MAJOR,
-  minMajor: number = DEFAULT_MIN_MAJOR,
 ): ValidationResult {
   if (value === undefined || value === null) {
     return { ok: false, message: "handsontable-version is required" };
@@ -176,7 +177,6 @@ export function validateHandsontableVersion(
   const rangeMsg = (normalized: string) => {
     const major = semver.major(normalized);
     if (major > maxMajor) return `handsontable-version major must be at most ${maxMajor}; got ${major}`;
-    if (major < minMajor) return `handsontable-version major must be at least ${minMajor}; got ${major}`;
     return null;
   };
 

@@ -164,6 +164,38 @@ test("a payload survives a version change, re-pinned in place", async ({ page })
   await expect(page.locator('[data-pane-active="true"] .cm-content')).toContainText("17.1.0");
 });
 
+test("a payload on a version older than any starter bucket boots at its own version", async ({ page }) => {
+  await stubShell(page);
+  await anonymous(page);
+  // Registered after the shell's abort, so it wins. A bundler request is only made
+  // once the version guard has let a runtime be built; the status alone reads
+  // `booting` before the guard has run.
+  let bundlerRequests = 0;
+  await page.route(/sandpack\.codesandbox\.io/, (route) => {
+    bundlerRequests += 1;
+    return route.abort();
+  });
+  const files = {
+    ...PAYLOAD.files,
+    "/package.json": JSON.stringify({ dependencies: { handsontable: "14.6.2" } }, null, 2),
+  };
+  await page.route(`**/api/payload/${PAYLOAD_ID}`, (route) => route.fulfill({ json: { ...PAYLOAD, files } }));
+  await page.goto(`/?payload=${PAYLOAD_ID}&v=14.6.2`);
+
+  await expect.poll(() => bundlerRequests).toBeGreaterThan(0);
+  await expect(page.getByText(/major must be at least/)).toHaveCount(0);
+  await fileRow(page, "/package.json").click();
+  await expect(page.locator('[data-pane-active="true"] .cm-content')).toContainText('"handsontable": "14.6.2"');
+});
+
+test("a starter has no version below its oldest bucket", async ({ page }) => {
+  await stubShell(page);
+  await anonymous(page);
+  await page.goto("/?example=javascript&v=14.6.2");
+  await expect(page.getByText("Could not load this example for Handsontable 14.6.2. Try another version."))
+    .toBeVisible();
+});
+
 test("picking a starter after a payload still loads it", async ({ page }) => {
   // The other half of that gate: it has to shut for the payload's own re-renders
   // and open again the moment the user asks for something from the catalog.

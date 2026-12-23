@@ -83,7 +83,7 @@ function fakeEnv(t, { latest = "18.0.0", registry = true, status = 200 } = {}) {
       status,
       json: async () => ({
         "dist-tags": { ...(latest ? { latest } : {}), next: "0.0.0-next-stale-20260219" },
-        versions: { "17.6.0": {}, "18.0.0": {} },
+        versions: { "14.6.2": {}, "17.6.0": {}, "18.0.0": {}, "20.0.0": {} },
         time: { "19.0.0-next.4": "2026-08-01T00:00:00.000Z" },
       }),
     };
@@ -181,6 +181,17 @@ test("an explicit dist-tag resolves against the registry instead of being stored
   assert.equal(r.ref, "18.0.0");
   assert.equal(deps(r.files).handsontable, "18.0.0");
   assert.equal(calls.registry, 1);
+});
+
+test("a pin below the supported floor is built as asked, not moved to npm latest", async (t) => {
+  const { env, calls } = fakeEnv(t);
+  for (const htVersion of [undefined, "14.6.2"]) {
+    const r = await resolveHandsontableVersion(env, { htVersion, files: filesWith("14.6.2") });
+    assert.equal(r.ok, true, r.message);
+    assert.equal(r.ref, "14.6.2");
+    assert.equal(deps(r.files).handsontable, "14.6.2");
+  }
+  assert.equal(calls.registry, 0);
 });
 
 test("a dist-tag never outranks the pin the payload carries", async (t) => {
