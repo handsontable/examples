@@ -21,6 +21,9 @@ own `package.json` names. Starters and docs examples stay at 15 and up because
 no bucket exists below it, and `/api/versions` lists from 15. The ceiling stays:
 it is what tells a major from a pkg.pr.new id. Limits below 15:
 
+- A wrapper younger than core has no release to pin: `react-wrapper` starts at
+  15.0.0, `angular-wrapper` at 16.0.0, `vue3` at 11.1.0. The editor and the API
+  refuse such a version (`unpublishedWrapperMessage`).
 - Lockstep pinning assumes the wrapper shares core's version number. The
   `@handsontable/react`, `angular` and `vue` wrappers do from 8.4.0; an older
   wrapper demo is pinned to a version that may not exist.

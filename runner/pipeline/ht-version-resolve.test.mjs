@@ -194,6 +194,15 @@ test("a pin below the supported floor is built as asked, not moved to npm latest
   assert.equal(calls.registry, 0);
 });
 
+test("a version older than the demo's wrapper is refused before a build", async (t) => {
+  const { env } = fakeEnv(t);
+  const files = filesWith("19.0.0", { dependencies: { "@handsontable/react-wrapper": "19.0.0" } });
+  const r = await resolveHandsontableVersion(env, { htVersion: "14.6.2", files });
+  assert.equal(r.ok, false);
+  assert.equal(r.status, 400);
+  assert.match(r.message, /react-wrapper, which starts at 15\.0\.0/);
+});
+
 test("a dist-tag never outranks the pin the payload carries", async (t) => {
   // `MyDemos`'s fork forwards the row's `ht_version` verbatim, so a legacy demo
   // forks with htVersion: "latest". A tag names a moving target — the same

@@ -176,6 +176,8 @@ export function validateHandsontableVersion(
 
   const rangeMsg = (normalized: string) => {
     const major = semver.major(normalized);
+    // 1.x was never published, and it is what a slip on 16-19 reads as (`1.8` for `18`).
+    if (major === 1) return `handsontable 1.x was never published; got ${normalized}`;
     if (major > maxMajor) return `handsontable-version major must be at most ${maxMajor}; got ${major}`;
     return null;
   };
@@ -239,6 +241,34 @@ export function selectedReleaseMajor(version: string): number | null {
   // a bare `7940` as major 7940 rather than "not a release".
   if (validated.value.pkgPrNew) return null;
   return releaseMajor(validated.value.ref);
+}
+
+/** First release of each wrapper that is newer than core. */
+const WRAPPER_FIRST_RELEASE: Record<string, string> = {
+  "@handsontable/react-wrapper": "15.0.0",
+  "@handsontable/angular-wrapper": "16.0.0",
+  "@handsontable/vue3": "11.1.0",
+};
+
+/**
+ * Why `files` cannot run on `version`, or null when nothing rules it out. Lockstep pinning gives a
+ * wrapper core's version number, and below its first release that is a package npm does not have.
+ */
+export function unpublishedWrapperMessage(files: FilesMap, version: HandsontableVersionRef): string | null {
+  const core = version.pkgPrNew || isNextPrereleaseVersion(version.ref) ? null : semver.coerce(version.ref);
+  if (!core) return null;
+  let deps: Record<string, string>;
+  try {
+    deps = (JSON.parse(files["/package.json"] ?? "{}") as { dependencies?: Record<string, string> }).dependencies ?? {};
+  } catch {
+    return null;
+  }
+  for (const [name, first] of Object.entries(WRAPPER_FIRST_RELEASE)) {
+    if (name in deps && semver.lt(core, first)) {
+      return `This demo uses ${name}, which starts at ${first}, so it cannot run on Handsontable ${version.ref}.`;
+    }
+  }
+  return null;
 }
 
 /** True if `name` is a Handsontable package that should be version-pinned. */
@@ -374,7 +404,11 @@ export function applyHandsontableVersion(
  */
 function releaseMajor(ref: string): number | null {
   const trimmed = ref.trim();
-  if (ANY_NEXT_VERSION_RE.test(trimmed)) return null;
+  if (ANY_NEXT_VERSION_RE.test(trimmed)) {
+    // Nightlies of 12 to 14 (`14.6.2-next-<hash>-<date>`) are the old core their name says.
+    const printed = semver.parse(trimmed)?.major ?? 0;
+    return printed > 0 && printed < DEFAULT_MIN_MAJOR ? printed : null;
+  }
   const expanded = /^\d+$/.test(trimmed) ? `${trimmed}.0.0` : expandPartialNumericSemver(trimmed);
   const normalized = semver.valid(trimmed, { loose: true })
     ?? (expanded ? semver.valid(expanded, { loose: true }) : null);

@@ -4,6 +4,7 @@ import {
   applyHandsontableCss,
   pickLatestNextVersion,
   selectedReleaseMajor,
+  unpublishedWrapperMessage,
   validateHandsontableVersion,
 } from "../packages/runtime/dist/version.js";
 
@@ -95,6 +96,37 @@ test("accepts majors below the supported floor", () => {
   for (const [value, ref] of [["14.6.2", "14.6.2"], ["14", "14.0.0"], ["12.3", "12.3.0"], ["0.38.1", "0.38.1"]]) {
     assert.deepEqual(validateHandsontableVersion(value), { ok: true, value: { ref, pkgPrNew: false } });
   }
+});
+
+test("rejects major 1, which was never published", () => {
+  for (const value of ["1", "1.8", "1.8.1"]) {
+    const result = validateHandsontableVersion(value);
+    assert.equal(result.ok, false, `expected ${value} to be rejected`);
+    assert.match(result.message, /1\.x was never published/);
+  }
+});
+
+test("a nightly of an old line is that old core, not a post-release build", () => {
+  const ref = "14.6.2-next-46456fc-20250207";
+  assert.equal(selectedReleaseMajor(ref), 14);
+  const html = '<link rel="stylesheet" href="https://unpkg.com/handsontable@14.0.0/dist/handsontable.full.min.css">';
+  const out = applyHandsontableCss({ "/index.html": html }, { ref, pkgPrNew: false });
+  assert.match(out["/index.html"], /handsontable\.full\.min\.css/, "14 has no injected styles, so the link must stay");
+});
+
+test("names the wrapper that has no release at the requested version", () => {
+  const files = (name) => ({ "/package.json": JSON.stringify({ dependencies: { handsontable: "19.0.0", [name]: "19.0.0" } }) });
+  const at = (ref, pkgPrNew = false) => ({ ref, pkgPrNew });
+  const message = unpublishedWrapperMessage;
+  assert.match(message(files("@handsontable/react-wrapper"), at("14.6.2")), /react-wrapper, which starts at 15\.0\.0/);
+  assert.match(message(files("@handsontable/angular-wrapper"), at("15.3.0")), /angular-wrapper/);
+  assert.match(message(files("@handsontable/vue3"), at("11.0.0")), /vue3/);
+  assert.equal(message(files("@handsontable/react-wrapper"), at("15.0.0")), null);
+  assert.equal(message(files("@handsontable/vue3"), at("11.1.0")), null);
+  assert.equal(message(files("@handsontable/react"), at("12.4.0")), null);
+  assert.equal(message(files("@handsontable/react-wrapper"), at("0.0.0-next-64139ae-20260219")), null);
+  assert.equal(message(files("@handsontable/react-wrapper"), at("7940", true)), null);
+  assert.equal(message({ "/package.json": "{" }, at("14.6.2")), null);
 });
 
 test("rejects majors above the ceiling", () => {

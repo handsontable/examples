@@ -23,6 +23,7 @@ export {
   applyHandsontableVersion,
   handsontableDependencyRef,
   pinHandsontableFiles,
+  unpublishedWrapperMessage,
   validateHandsontableVersion,
   selectedReleaseMajor,
   isHandsontablePackage,
