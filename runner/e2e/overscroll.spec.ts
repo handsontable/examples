@@ -3,7 +3,8 @@ import { abortSandpackHosts } from "./helpers";
 
 // A touchpad swipe that reaches the edge of a demo's grid chains out of the preview
 // iframe to the app's document, where the browser takes it as its Back gesture.
-// Playwright cannot perform that gesture, so this asserts the property that stops it,
+// Playwright cannot perform that gesture, so this asserts the property that stops it
+// in Chrome and Firefox (desktop Safari may ignore it, WebKit bug 240183),
 // on the element the browser reads it from (the root, not `body`). The vertical axis
 // must stay untouched.
 

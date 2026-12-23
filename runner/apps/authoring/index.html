@@ -60,7 +60,8 @@
       html, body, #root { height: 100%; margin: 0; }
       /* A touchpad swipe that reaches the edge of a demo's grid chains out of the
          preview iframe to this document, where it would become the browser's Back
-         gesture and drop the visitor's edits. Horizontal axis only. */
+         gesture and drop the visitor's edits. Horizontal axis only. Chrome and
+         Firefox only: desktop Safari may still go Back (WebKit bug 240183). */
       html { overscroll-behavior-x: none; }
       * { box-sizing: border-box; }
       /* The only colour literals outside theme.ts (besides the logo SVGs): the
