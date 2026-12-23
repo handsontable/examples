@@ -281,6 +281,116 @@ test("a failed tarball download is not cached: the next mount retries", async ()
   assert.ok(out["/node_modules/handsontable/shortcuts/manager.js"]);
 });
 
+// ---- releases the bundler's packager answers incompletely ----
+
+const PACKAGER_URL = /^https:\/\/prod-packager-packages\.codesandbox\.io\/v2\/packages\/handsontable\//;
+const packagerAnswer = (bytes) => new Response(new Uint8Array(bytes));
+const INCOMPLETE = 60_000;
+const COMPLETE = 2_000_000;
+
+/** fetch stub: the packager answers with `answer` bytes, the registry with a tarball per `packages` entry. */
+function releaseFetch({ answer = INCOMPLETE, packages = {}, requested = [] }) {
+  return async (url) => {
+    requested.push(url);
+    if (PACKAGER_URL.test(url)) return packagerAnswer(answer);
+    const name = /^https:\/\/registry\.npmjs\.org\/([^/]+)\/-\//.exec(url)?.[1];
+    return packages[name] ? new Response(tgz(packages[name])) : new Response(null, { status: 503 });
+  };
+}
+
+const PACKAGES = {
+  handsontable: {
+    "index.mjs": 'import "core-js/modules/es.array.push.js";\nimport "./plugins/filters/filters.mjs";\n',
+    "index.js": "require('./plugins/filters/filters.js');\n",
+    "plugins/filters/filters.mjs": "import 'core-js/modules/es.array.push.js';\nexport const f = 1;\n",
+  },
+  "core-js": {
+    "modules/es.array.push.js": "require('../internals/export');\n",
+    "internals/export.js": "module.exports = 1;\n",
+    "full/index.js": "module.exports = 2;\n",
+  },
+};
+const at = (file) => `/node_modules/handsontable/${file}`;
+const shadows = (out) => Object.keys(out).filter((k) => k.startsWith("/node_modules/")).sort();
+
+test("a release the packager answers incompletely gets its modules, and their core-js, from tarballs", async () => {
+  const requested = [];
+  const files = filesWithDeps({ handsontable: "12.4.0" });
+  const fetchImpl = releaseFetch({ packages: PACKAGES, requested });
+  const out = await applyDepShims(files, { fetchImpl, mount: true });
+
+  assert.deepEqual(shadows(out), [
+    at("core-js/internals/export.js"),
+    at("core-js/modules/es.array.push.js"),
+    at("index.mjs"),
+    at("plugins/filters/filters.mjs"),
+  ]);
+  // Every core-js import must land on a file that was shadowed, from any depth.
+  for (const file of ["index.mjs", "plugins/filters/filters.mjs"]) {
+    const spec = /["']([^"']*core-js[^"']*)["']/.exec(out[at(file)])[1];
+    assert.ok(spec.startsWith("."), `${file} imports core-js by relative path, got ${spec}`);
+    assert.ok(out[new URL(spec, `file://${at(file)}`).pathname], `${file}: ${spec} resolves to a shadowed file`);
+  }
+  assert.equal(out["/package.json"], files["/package.json"]);
+
+  await applyDepShims({ ...files, "/src/a.js": "1;" }, { fetchImpl });
+  assert.equal(requested.length, 3, "an edit does not ask again");
+});
+
+test("modern syntax in those modules is compiled for babel 6", async () => {
+  const source = "export const a = (o) => o?.b ?? 1;\nexport function f() { try { a(); } catch { return { ...a }; } }\n";
+  const requested = [];
+  const out = await applyDepShims(filesWithDeps({ handsontable: "16.0.1" }), {
+    fetchImpl: releaseFetch({ packages: { handsontable: { "index.mjs": source } }, requested }),
+    mount: true,
+  });
+  assert.doesNotMatch(out[at("index.mjs")], /\?\?|\?\.|catch ?\{|\.\.\./);
+  assert.match(out[at("index.mjs")], /export/);
+  assert.ok(!requested.some((url) => url.includes("core-js")), "core-js is only fetched when imported");
+});
+
+test("a release the packager answers completely is left alone", async () => {
+  const requested = [];
+  const files = filesWithDeps({ handsontable: "17.1.0" });
+  assert.deepEqual(await applyDepShims(files, { fetchImpl: releaseFetch({ answer: COMPLETE, packages: PACKAGES, requested }), mount: true }), files);
+  assert.equal(requested.length, 1);
+});
+
+test("an edit never asks the packager", async () => {
+  const requested = [];
+  const files = filesWithDeps({ handsontable: "9.0.2" });
+  assert.deepEqual(await applyDepShims(files, { fetchImpl: releaseFetch({ packages: PACKAGES, requested }) }), files);
+  assert.deepEqual(requested, []);
+});
+
+test("a failed download leaves the release to the bundler, is not repeated by edits, and is retried on a mount", async () => {
+  const requested = [];
+  const files = filesWithDeps({ handsontable: "11.1.0" });
+  const down = releaseFetch({ packages: { handsontable: PACKAGES.handsontable }, requested });
+  assert.deepEqual(await applyDepShims(files, { fetchImpl: down, mount: true }), files);
+  const afterMount = requested.length;
+  const up = releaseFetch({ packages: PACKAGES, requested });
+  assert.deepEqual(await applyDepShims(files, { fetchImpl: up }), files);
+  assert.equal(requested.length, afterMount);
+  assert.ok((await applyDepShims(files, { fetchImpl: up, mount: true }))[at("index.mjs")]);
+});
+
+test("a stalled packager or registry does not hold the mount", async (t) => {
+  const timeouts = [];
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    timeouts.push(ms);
+    return AbortSignal.abort(new DOMException("timed out", "TimeoutError"));
+  });
+  const stall = (signal) =>
+    new Promise((_, reject) => (signal?.aborted ? reject(signal.reason) : signal?.addEventListener("abort", () => reject(signal.reason))));
+  const files = filesWithDeps({ handsontable: "10.0.0" });
+  assert.deepEqual(await applyDepShims(files, { fetchImpl: (_, init) => stall(init?.signal), mount: true }), files);
+  const registryStalls = (url, init) => (PACKAGER_URL.test(url) ? Promise.resolve(packagerAnswer(INCOMPLETE)) : stall(init?.signal));
+  const other = filesWithDeps({ handsontable: "10.0.1" });
+  assert.deepEqual(await applyDepShims(other, { fetchImpl: registryStalls, mount: true }), other);
+  assert.equal(timeouts.length, 3, "every request carries a time limit");
+});
+
 // The boundary is read from the shim's own constant, not typed here: the weekly re-pin moves it
 // (`scripts/sync-authoring-pin.mjs`), and a hardcoded list would fail the generated PR.
 const [GM, Gm, Gp] = /HOT_LAST_KNOWN_GOOD = \[(\d+), (\d+), (\d+)\]/
@@ -304,12 +414,11 @@ test("scans prereleases and versions newer than the last verified stable, nothin
   for (const v of clean) assert.equal(handsontableNeedsScan(v), false, v);
 });
 
-test("does not download anything for a verified-clean stable version", async () => {
-  const fetchImpl = async () => {
-    throw new Error("must not fetch");
-  };
+test("does not download the tarball for a verified-clean stable version", async () => {
+  const requested = [];
   const files = filesWithDeps({ handsontable: KNOWN_GOOD });
-  assert.deepEqual(await applyDepShims(files, { fetchImpl }), files);
+  assert.deepEqual(await applyDepShims(files, { fetchImpl: releaseFetch({ answer: COMPLETE, requested }), mount: true }), files);
+  assert.ok(requested.every((url) => PACKAGER_URL.test(url)), requested.join());
 });
 
 // DEV-3338: a pkg.pr.new build is a URL dependency, so the bundler fetches the tarball itself
