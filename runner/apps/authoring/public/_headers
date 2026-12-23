@@ -1,0 +1,4 @@
+# Response headers for the static app (Cloudflare Workers assets). `/d`, `/embed` and `/api` come
+# from the API worker and are not covered, but a browser applies HSTS to the whole host.
+/*
+  Strict-Transport-Security: max-age=31536000
