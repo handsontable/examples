@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SandpackRuntime } from "../packages/runtime/dist/sandpack.js";
@@ -152,3 +153,30 @@ test("buildSetup pins a valid /package.json exactly as before (happy-path regres
   );
   assert.match(runtime.files["/index.html"], /handsontable@16\.0\.1/);
 });
+
+test("mounting a release the packager answers incompletely puts its modules in the sandbox", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (String(url).startsWith("https://prod-packager-packages.codesandbox.io/")) return new Response("{}");
+    if (String(url).startsWith("https://registry.npmjs.org/handsontable/")) return new Response(tgzOf("package/index.mjs", "export const v = null ?? 1;"));
+    return new Response(null, { status: 404 });
+  });
+  const entry = { ...ENTRY, sandpackEnvironment: "parcel", entry: "/index.js", htmlEntry: "/index.html" };
+  const runtime = new SandpackRuntime(entry, { iframe: {}, version: { ref: "16.0.0", pkgPrNew: false } });
+  const { files } = await runtime.buildSetup({
+    "/package.json": JSON.stringify({ dependencies: { handsontable: "16.0.0" } }),
+    "/index.html": '<!doctype html><html><body><script src="./index.js"></script></body></html>',
+    "/index.js": "console.log(1);\n",
+  });
+  assert.match(files["/node_modules/handsontable/index.mjs"]?.code ?? "", /export/);
+});
+
+/** A one-file npm tarball. */
+function tgzOf(name, contents) {
+  const header = Buffer.alloc(512);
+  header.write(name, 0);
+  header.write(Buffer.byteLength(contents).toString(8).padStart(11, "0") + "\0", 124);
+  header.write("0", 156);
+  const body = Buffer.alloc(512);
+  body.write(contents);
+  return gzipSync(Buffer.concat([header, body, Buffer.alloc(1024)]));
+}
