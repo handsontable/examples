@@ -25,17 +25,17 @@
     "@handsontable/react-wrapper": "latest",
     "baseui": "^18.2.0",
     "handsontable": "latest",
-    "react": "^19.2.7",
-    "react-dom": "^19.2.7",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "styletron-engine-atomic": "^1.6.2",
     "styletron-react": "^6.1.1"
   },
   "devDependencies": {
-    "@types/react": "^19.2.17",
-    "@types/react-dom": "^19.2.3",
-    "@vitejs/plugin-react": "^6.0.3",
-    "typescript": "~7.0.2",
-    "vite": "^8.1.4"
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5"
   },
   "browserslist": {
     "production": [
