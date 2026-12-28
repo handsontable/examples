@@ -236,6 +236,10 @@ export function fakeR2(seed = {}) {
       // non-HTML asset, where the body is streamed rather than re-encoded.
       return { body: value, size: Buffer.byteLength(String(value), "utf8"), async text() { return value; } };
     },
+    async head(key) {
+      const value = store.get(key);
+      return value === undefined ? null : { key, size: Buffer.byteLength(String(value), "utf8") };
+    },
     async delete(key) {
       store.delete(key);
     },
