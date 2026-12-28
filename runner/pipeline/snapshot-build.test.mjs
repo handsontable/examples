@@ -383,3 +383,28 @@ test("the no-JavaScript check does not touch a framework whose output shape it w
     setSandboxFactory(null);
   }
 });
+
+// Next 16.2 and 16.5 compile the runtime's base path differently, and a runtime that
+// keeps the root-absolute prefix leaves the served demo blank with no console error.
+test("a Turbopack runtime is stored with the relative base path the served HTML uses", async () => {
+  const runtimes = {
+    "16.2": ['globalThis.TURBOPACK;let t="/_next/",r=1;', 'globalThis.TURBOPACK;let t="_next/",r=1;'],
+    "16.5": [
+      'globalThis.TURBOPACK;let O="string"==typeof TURBOPACK_CHUNK_BASE_PATH?TURBOPACK_CHUNK_BASE_PATH:"/_next/",E=1;',
+      'globalThis.TURBOPACK;let O="string"==typeof TURBOPACK_CHUNK_BASE_PATH?TURBOPACK_CHUNK_BASE_PATH:"_next/",E=1;',
+    ],
+    "a chunk that only searches for the path": [
+      'globalThis.TURBOPACK;e.indexOf("/_next/");', 'globalThis.TURBOPACK;e.indexOf("/_next/");',
+    ],
+  };
+  const entry = { ...VITE_ENTRY, framework: "next.js", tier: 2, buildCommand: "next build", outputDir: "out", htmlEntry: null };
+  for (const [name, [built, stored]] of Object.entries(runtimes)) {
+    setSandboxFactory(() => ({ ...buildEmitting(["_next/static/chunks/turbopack-a.js"])(), readFile: async () => built }));
+    try {
+      const out = await runBuild(ENV, entry, { "/package.json": "{}" });
+      assert.equal(out["_next/static/chunks/turbopack-a.js"], stored, name);
+    } finally {
+      setSandboxFactory(null);
+    }
+  }
+});

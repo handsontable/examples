@@ -331,7 +331,7 @@ function patchTurbopackRuntime(rel: string, contents: ArtifactContents): Artifac
   if (typeof contents !== "string" || !rel.endsWith(".js") || !contents.includes("globalThis.TURBOPACK")) {
     return contents;
   }
-  return contents.replace(/\blet ([A-Za-z_$][\w$]*)="\/_next\/"/, 'let $1="_next/"');
+  return contents.replace(/(\blet [A-Za-z_$][\w$]*=|\bTURBOPACK_CHUNK_BASE_PATH:)"\/_next\/"/, '$1"_next/"');
 }
 
 /** A failed exec. `success` is optional in the structural `SandboxLike` above (the
