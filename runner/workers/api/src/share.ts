@@ -22,6 +22,9 @@ import { emitPoint } from "./telemetry/points.js";
 import { kvKeyFits, r2KeyFits } from "./storage-key.js";
 import { cacheable, cacheRef, pinPrFiles, prNumber, resolvePrSha } from "./pr-build.js";
 import type { PrRefresh } from "./pr-refresh.js";
+import {
+  REMIX_INDEX_COMMAND, REMIX_INDEX_SCRIPT, REMIX_INDEX_SCRIPT_PATH, hasDemoRoot, markDemoRoot, resolveDemoRoot,
+} from "./remix-build.js";
 
 type SandboxLike = {
   mkdir(path: string, opts?: { recursive?: boolean }): Promise<unknown>;
@@ -101,7 +104,7 @@ export interface BuildEntry {
 /** Bump whenever the build pipeline changes what artifacts contain (runtime
  *  patching, binary handling, ...). Part of every build_cache key, so cached
  *  artifacts produced by an older pipeline are never reused. */
-const BUILD_PIPELINE_VERSION = 2;
+const BUILD_PIPELINE_VERSION = 3;
 
 /** build_cache key for a (framework, version, files) triple. */
 export function buildCacheKey(framework: string, htVersion: string, hash: string): string {
@@ -415,6 +418,13 @@ export async function runBuild(
     );
     if (execFailed(build)) throw describeBuildFailure("build", build, failureContext);
 
+    const isRemix = entry.framework === "remix";
+    if (isRemix) {
+      await sbx.writeFile(`${CONTAINER_ROOT}/${REMIX_INDEX_SCRIPT_PATH}`, REMIX_INDEX_SCRIPT);
+      const index = await sbx.exec(`sh -lc "cd ${CONTAINER_ROOT} && ${REMIX_INDEX_COMMAND}"`);
+      if (execFailed(index)) throw describeBuildFailure("build", index, failureContext);
+    }
+
     // Resolve the output directory (angular nests under dist/<project>/browser).
     let outDir = `${CONTAINER_ROOT}/${entry.outputDir}`;
     if (entry.outputGlob) {
@@ -462,7 +472,9 @@ export async function runBuild(
         : f.encoding === "base64" || f.isBinary
           ? base64ToBytes(f.content ?? "")
           : (f.content ?? "");
-      out[rel] = patchTurbopackRuntime(rel, contents);
+      out[rel] = isRemix && typeof contents === "string"
+        ? markDemoRoot(rel, contents, rels)
+        : patchTurbopackRuntime(rel, contents);
     }
     return out;
   } finally {
@@ -1058,6 +1070,9 @@ export async function serveDemoAsset(
     headers.set("X-Frame-Options", "SAMEORIGIN");
   }
 
+  const base = `/${opts.embed ? "embed" : "d"}/${row.id}/`;
+  const marked = hasDemoRoot(row.framework, hitPath);
+
   // The demo is served under a path prefix (/d/:id/ or /embed/:id/), but framework
   // builds emit root-absolute asset refs (src="/assets/...", href="/_next/..."),
   // which would escape the prefix and hit the SPA at the site root. Rewrite the
@@ -1075,10 +1090,8 @@ export async function serveDemoAsset(
     // after the scheme/root-path rewrites settle the document's final shape, so
     // its `insertInjectedTag` head/body detection sees exactly what ships.
     const source = await obj.text();
-    const rooted = isFallback
-      ? anchorHtmlRefs(source, `/${opts.embed ? "embed" : "d"}/${row.id}/`)
-      : rewriteHtmlRoots(source);
-    const withScheme = injectSchemeIntoHtml(rooted);
+    const rooted = isFallback ? anchorHtmlRefs(source, base) : rewriteHtmlRoots(source);
+    const withScheme = injectSchemeIntoHtml(marked ? resolveDemoRoot(rooted, base) : rooted);
     // R2 objects `env.ARTIFACTS.put` never carry a `Content-Encoding` (this
     // Worker's own puts never set one) — `null` is always the real answer
     // here, not a guess; the guard still runs, the same defence-in-depth
@@ -1098,7 +1111,7 @@ export async function serveDemoAsset(
   // return is a non-HTML asset — a JS chunk, a font, an image — never the
   // document itself, and counting one point per asset would inflate
   // `serve.d`/`serve.embed` by however many files a build happens to emit.
-  return new Response(obj.body, { headers });
+  return new Response(marked ? resolveDemoRoot(await obj.text(), base) : obj.body, { headers });
 }
 
 /** Strip a single leading slash from src/href/url() targets so root-absolute

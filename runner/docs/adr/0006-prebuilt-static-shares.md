@@ -9,7 +9,8 @@ If every share URL were a live session, cost would scale with client views.
 On Share: snapshot files → run the real framework build → upload to R2 → mint a
 short id → return a permanent `/d/:id`. Client views serve immutable static
 artifacts; no container runs for a viewer. Static build modes: Next
-`output:'export'`, Nuxt `generate`, Remix SPA mode, Astro/Angular build.
+`output:'export'`, Nuxt `generate`, Remix build plus a rendered
+`index.html`, Astro/Angular build.
 A built artifact is immutable per `(framework, ht_version, files_hash)`.
 
 ## Consequences
