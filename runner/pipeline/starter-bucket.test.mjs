@@ -87,3 +87,23 @@ test("returns null for a malformed selected version", () => {
     null,
   );
 });
+
+test("a partial version selects its major bucket", () => {
+  for (const selectedVersion of ["19.0", "19"]) {
+    assert.equal(
+      resolveStarterBucket({
+        selectedVersion,
+        nextVersion: "20.0.0-next.1",
+        bucketKeys: ["18", "19", "next"],
+      }),
+      "19",
+      selectedVersion,
+    );
+  }
+});
+
+test("a pkg.pr.new build never derives a release bucket", () => {
+  for (const ref of ["13191", "https://pkg.pr.new/handsontable@19.0.0"]) {
+    assert.equal(deriveStarterBucketCandidate(ref, "20.0.0-next.1"), null, ref);
+  }
+});
