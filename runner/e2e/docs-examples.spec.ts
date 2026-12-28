@@ -570,6 +570,15 @@ test("a deep link with a major.minor version opens that bucket and pins the full
   await expect(editor(page)).toContainText(`"handsontable": "${SUGGESTED_BUCKET}.0"`);
 });
 
+test("a deep link to a pull request build opens the next bucket and pins that build", async ({ page }) => {
+  await installRouteFixtures(page);
+  await page.goto(`/?docs=${DOCS_PATH}&v=13191`);
+
+  await expect(editor(page)).toContainText(`next:${DOCS_PATH}`);
+  await page.getByTitle("/package.json").click();
+  await expect(editor(page)).toContainText(`"handsontable": "https://pkg.pr.new/handsontable@13191"`);
+});
+
 test("a deep link whose manifest row has no artifact shows not-found", async ({ page }) => {
   // The DEV-2130 class: the row survives the manifest check, so the failure can
   // only come from the artifact fetch — the second `res.ok`-only hole. The

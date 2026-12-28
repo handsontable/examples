@@ -59,7 +59,8 @@ Investigation while scoping this work also surfaced:
    fatal-fallback stance.
 
 2. **Version → bucket resolution, exact ordered algorithm**:
-   1. Selected version equals npm `dist-tags.next` → `next` bucket.
+   1. Selected version equals npm `dist-tags.next`, or is a pkg.pr.new build
+      (a PR number or URL) → `next` bucket.
    2. Else truncate to `major.minor`, exact match against existing bucket
       keys → that bucket.
    3. Else → no bucket. This is the **normal, steady-state** outcome for

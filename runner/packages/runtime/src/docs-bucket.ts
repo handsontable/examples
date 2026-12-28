@@ -25,6 +25,10 @@ export function deriveDocsBucketCandidate(
   // older-but-still-unreleased next build down the semver-major=0 path.
   if (selectedVersion === nextVersion || isNextPrereleaseVersion(selectedVersion)) return "next";
 
+  // A pull request build is unreleased code, so it reads "next" as starters do.
+  const validated = validateHandsontableVersion(selectedVersion);
+  if (validated.ok && validated.value.pkgPrNew) return "next";
+
   const version = selectedRelease(selectedVersion);
   return version ? `${version.major}.${version.minor}` : null;
 }

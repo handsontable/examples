@@ -110,9 +110,9 @@ test("a partial version with no bucket still derives its key and stays absent", 
   );
 });
 
-test("a pkg.pr.new build never derives a release bucket", () => {
+test("a pkg.pr.new build uses the next bucket", () => {
   for (const ref of ["13191", "https://pkg.pr.new/handsontable@19.0.0"]) {
-    assert.equal(deriveDocsBucketCandidate(ref, "20.0.0-next.1"), null, ref);
+    assert.equal(deriveDocsBucketCandidate(ref, "20.0.0-next.1"), "next", ref);
   }
 });
 
