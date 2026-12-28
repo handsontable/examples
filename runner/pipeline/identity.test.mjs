@@ -54,6 +54,27 @@ test("visitorId reads back what a prior mint wrote (same storage instance)", () 
   assert.equal(storage.getItem("hot_sid"), minted);
 });
 
+test("visitorId mints a random id in a browser without crypto.randomUUID", () => {
+  // An own property, because `randomUUID` lives on the prototype and cannot be
+  // deleted from the instance.
+  Object.defineProperty(globalThis.crypto, "randomUUID", { value: undefined, configurable: true });
+  try {
+    const storage = memoryStorage();
+    const minted = visitorId(storage);
+    assert.match(minted, /^s_[0-9a-f]{20}$/);
+    assert.equal(storage.getItem("hot_sid"), minted);
+    assert.notEqual(visitorId(memoryStorage()), minted);
+
+    const throwing = {
+      getItem() { throw new DOMException("denied"); },
+      setItem() { throw new DOMException("denied"); },
+    };
+    assert.match(visitorId(throwing), /^s_[0-9a-f]{20}$/);
+  } finally {
+    delete globalThis.crypto.randomUUID;
+  }
+});
+
 // --- hashedUserId --------------------------------------------------------
 
 test("hashedUserId matches a known SHA-256 vector", async () => {

@@ -33,9 +33,10 @@ export interface KeyValueStorage {
 const VISITOR_ID_KEY = "hot_sid";
 
 function randomId(): string {
-  // `crypto.randomUUID` is available in every browser this app supports and
-  // in Node 22 (used by the test only to prove the mint path is exercised).
-  return `s_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
+  // Not `crypto.randomUUID`: older browsers and plain-HTTP pages lack it, and a
+  // throw here runs before `createRoot`, which leaves the page blank.
+  const bytes = crypto.getRandomValues(new Uint8Array(10));
+  return `s_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
 /**
