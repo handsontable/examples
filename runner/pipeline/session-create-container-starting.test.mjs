@@ -91,6 +91,7 @@ function fakeSandbox({ mkdirError, dirReallyExists = false } = {}) {
       const dir = path.slice(0, path.lastIndexOf("/"));
       if (mkdirError && dir && dir !== "/app" && !createdDirs.has(dir)) throw mkdirError;
     },
+    admitContainer: async () => "ready",
     deleteFile: async () => {},
     exec: async () => ({ success: true, stdout: "", stderr: "" }),
     async startProcess() {

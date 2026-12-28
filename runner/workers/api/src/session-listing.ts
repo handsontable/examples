@@ -3,7 +3,7 @@
 //
 // The bug this file answers: the table listed one row per `session-meter:` key
 // in KV and called it live. Those keys carry `KV_METER_TTL_SECONDS` = 24h, while
-// the container behind one sleeps after `sleepAfter` = 5m — so every session
+// the container behind one is stopped within minutes of its last client — so every session
 // whose client vanished without a clean `DELETE /api/session/:id` (a killed tab,
 // a dropped `keepalive` fetch, a bfcache eviction that never fires a second
 // `pagehide`) stayed on the panel for up to a day with its Awake and Est. cost
@@ -26,7 +26,7 @@
 /**
  * How long after a meter's last tick we stop calling the session awake.
  *
- * Tied to `sleepAfter = "5m"` in `index.ts`, and shared with `budget.ts` as
+ * Tied to `ATTENDED_SLEEP_AFTER = "5m"` in `index.ts`, and shared with `budget.ts` as
  * `MAX_UNSEEN_AWAKE_SECONDS` — the billing cap on an unobserved gap is the same
  * number for the same reason: past this point the container has scaled to zero
  * and stopped billing, so neither charging for the gap nor calling it live is
@@ -40,10 +40,10 @@
  *
  * KNOWN FALSE NEGATIVE, and the reason the panel's filter is a checkbox rather
  * than a hard exclusion: the keepalive is suppressed while `document
- * .visibilityState === "hidden"`, but an open HMR WebSocket still resets the
- * container's idle timer. A backgrounded tab mid-edit is therefore awake and
- * billing while its meter goes quiet, and it reads as `slept` here. Unchecking
- * the filter is what makes that session visible — and killable — again.
+ * .visibilityState === "hidden"`, while the container of a background tab with an
+ * open HMR WebSocket is stopped only 5 to 8 minutes after its last activity. It
+ * can therefore be awake and billing for a few minutes while it reads as `slept`
+ * here. Unchecking the filter is what makes that session visible, and killable.
  */
 export const AWAKE_WINDOW_SECONDS = 300;
 

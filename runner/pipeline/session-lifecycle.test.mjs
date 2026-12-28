@@ -1,4 +1,5 @@
 import test from "node:test";
+import vm from "node:vm";
 import assert from "node:assert/strict";
 import {
   AT_CAPACITY_CODE,
@@ -6,7 +7,9 @@ import {
   CONTAINER_STARTING_CODE,
   containerStartingMessage,
   destroyConfirmed,
+  admissionStep,
   isAtCapacityFailure,
+  isContainerRefusal,
   isContainerStartingFailure,
   isExpectedTeardownFailure,
   TOMBSTONE_ATTEMPTED,
@@ -255,4 +258,64 @@ test("the container-starting sentence never trips the App.tsx connectivity heuri
   // platform-config term to accidentally repeat.
   assert.doesNotMatch(containerStartingMessage, /max_instances|container instances/i);
   assert.ok(containerStartingMessage.length < 200, "a sentence, not a log excerpt");
+});
+
+// ---- admission --------------------------------------------------------------
+
+const T0 = 1_000_000;
+const step = (message, { capacitySince = null, afterMs = 0 } = {}) =>
+  admissionStep(new Error(message), { startedAt: T0, capacitySince, now: T0 + afterMs });
+
+test("a full pool is retried for 10 s and then refused as at capacity", () => {
+  assert.deepEqual(step(CAPACITY, { afterMs: 1000 }), { next: "retry", capacitySince: T0 + 1000 });
+  assert.equal(step(CAPACITY, { capacitySince: T0 + 1000, afterMs: 10_999 }).next, "retry");
+  assert.equal(step(CAPACITY, { capacitySince: T0 + 1000, afterMs: 11_000 }).next, "at_capacity");
+});
+
+test("another error in between neither resets nor hides the capacity clock", () => {
+  const between = step(NO_INSTANCE, { capacitySince: T0, afterMs: 5000 });
+  assert.deepEqual(between, { next: "retry", capacitySince: T0 });
+  assert.equal(step(NO_INSTANCE, { capacitySince: T0, afterMs: 10_000 }).next, "at_capacity");
+});
+
+test("slow or failed starts are retried for 60 s and then refused as still starting", () => {
+  // The wordings `@cloudflare/containers` throws from `startAndWaitForPorts`.
+  for (const message of [
+    NO_INSTANCE,
+    "the container is not listening in the TCP address 10.0.0.1:3000",
+    "Container exited before we could determine the container health, exit code: 1",
+    "Network connection lost.",
+    "Aborted waiting for container to start as we received a cancellation signal",
+    "too many containers per second",
+    "something nobody has seen before",
+  ]) {
+    assert.equal(step(message, { afterMs: 59_999 }).next, "retry", message);
+    assert.equal(step(message, { afterMs: 60_000 }).next, "container_starting", message);
+  }
+});
+
+test("a start that can never succeed is not retried", () => {
+  for (const message of ["The container ran out of memory", "No such image available", "no container application assigned"]) {
+    assert.equal(step(message).next, "fail", message);
+  }
+});
+
+test("every wording of a platform refusal is one, an ordinary mkdir failure is not", () => {
+  for (const message of [CAPACITY, NO_INSTANCE, CONTAINER_STARTING]) {
+    assert.equal(isContainerRefusal(new Error(message)), true, message);
+  }
+  assert.equal(isContainerRefusal(new Error("EEXIST: file already exists, mkdir '/app/src'")), false);
+});
+
+test("a create that never got an instance reads as still starting", () => {
+  assert.equal(isContainerStartingFailure(new Error(NO_INSTANCE)), true);
+  assert.equal(isContainerStartingFailure(new Error("There is no container instance available at this time.")), true);
+});
+
+test("an error from another realm is recognised, also as a cause", () => {
+  // The runtime may raise these outside the Worker's own realm, where `instanceof Error` is false.
+  const foreign = vm.runInNewContext("new Error(message)", { message: CAPACITY });
+  assert.equal(foreign instanceof Error, false);
+  assert.equal(isAtCapacityFailure(foreign), true);
+  assert.equal(isAtCapacityFailure(new Error("outer", { cause: foreign })), true);
 });

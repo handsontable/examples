@@ -32,12 +32,18 @@ import { classifyPreviewBootFailure, isPreviewPortUnreachable } from "./preview-
 import { bootStatusCommand, splitBootStatus } from "./boot-phase.js";
 import { bootScript, matchesPrimedContext } from "./boot-script.js";
 import {
+  ADMISSION_RETRY_MS,
+  type AdmissionOutcome,
+  admissionDeadline,
+  admissionStep,
+  attemptDeadline,
   AT_CAPACITY_CODE,
   atCapacityMessage,
   CONTAINER_STARTING_CODE,
   containerStartingMessage,
   destroyConfirmed,
   isAtCapacityFailure,
+  isContainerRefusal,
   isContainerStartingFailure,
   isExpectedTeardownFailure,
   sessionGateVerdict,
@@ -112,15 +118,11 @@ export { O11yUsage } from "./o11y-usage.js";
 // so live-preview sessions all use ONE class backed by one generic image that
 // resolves each demo's deps at session start (per-framework images can't be
 // previewed by the SDK). The builder (no preview) keeps its own class.
-// Idle window before a live-preview container scales to zero. While a demo tab
-// is open the client keepalive (60s pings) + HMR WebSocket keep resetting this
-// timer, so the dev server stays warm during active use and only sleeps (stops
-// billing) once the user is truly gone. Closing the tab tears the session down
-// immediately (ContainerRuntime's pagehide dispose), so this window only covers
-// hidden tabs and crashed clients — the pool is finite (max_instances, 10 since
-// DEV-2909), so a long window lets abandoned sessions exhaust it. Disk is ephemeral, so a slept container
-// cold-boots on return — the point is to avoid that mid-session, not to make
-// wake cheap.
+// The client pings every 60s while its tab is visible, which keeps the dev server
+// warm. Closing the tab tears the session down at once (ContainerRuntime's
+// pagehide dispose), so the idle windows below only cover hidden tabs and vanished
+// clients. The pool is finite (`max_instances`), so a long window lets those
+// exhaust it. Disk is ephemeral, so a stopped session cold-boots on return.
 /**
  * Sentry init options, shared by the fetch handler and both Durable Objects so
  * every event carries the same release and environment. Errors only — no
@@ -178,8 +180,26 @@ const PREVIEW_PROXY_HEADER = "x-sandbox-preview-proxy";
 /** Marks our own boot-failure page so the proxy seam leaves it alone. */
 const PREVIEW_BOOTING_HEADER = "x-demo-preview-booting";
 
+/** Idle window of a session whose client is there. `AWAKE_WINDOW_SECONDS` must stay at or above it. */
+const ATTENDED_SLEEP_AFTER = "5m";
+const ATTENDED_IDLE_MS = 5 * 60 * 1000;
+
+/** The SDK's own limit for one attempt to get an instance, the port its server listens on, and how long that server may take. */
+const INSTANCE_GET_TIMEOUT_MS = 8_000;
+const SANDBOX_SERVER_PORT = 3000;
+const PORT_READY_TIMEOUT_MS = 30_000;
+
 class SandboxBaseWithSleep extends SandboxBase {
-  sleepAfter = "5m";
+  /** Short until the first status poll: a client polls right after its create, so a
+   *  session nobody polls was abandoned and should not hold a slot for long. */
+  sleepAfter = "90s";
+
+  /** Last sign of a client. Starts at construction, so an object recreated in front
+   *  of a running container gives it a full window. */
+  private lastActivityAt = Date.now();
+
+  /** Aborted when the session ends, so nothing asks the platform for a container again. */
+  private readonly closing = new AbortController();
 
   /**
    * When the container this DO fronts last started, or when it first refused a
@@ -236,8 +256,112 @@ class SandboxBaseWithSleep extends SandboxBase {
     } catch { /* best effort — see the field doc */ }
   }
 
+  /**
+   * Ask the platform for this session's container, and answer within a bound.
+   *
+   * Without this the first file write starts the container through the SDK's
+   * transport, which retries a full pool for about 140 s per call.
+   */
+  async admitContainer(): Promise<AdmissionOutcome> {
+    const closing = this.closing.signal;
+    const startedAt = Date.now();
+    let capacitySince: number | null = null;
+    const refuse = (outcome: AdmissionOutcome): AdmissionOutcome => {
+      // The platform may still hand over the instance we asked for.
+      this.ctx.waitUntil(this.destroy().catch(() => {}));
+      return outcome;
+    };
+    while (!closing.aborted) {
+      const timeUp = new AbortController();
+      const timer = setTimeout(() => timeUp.abort(), attemptDeadline(startedAt, capacitySince) - Date.now());
+      const abort = AbortSignal.any([closing, timeUp.signal]);
+      try {
+        // Raced, because the SDK does not check its abort signal on every path.
+        await Promise.race([
+          this.startAndWaitForPorts({
+            ports: SANDBOX_SERVER_PORT,
+            cancellationOptions: {
+              abort,
+              instanceGetTimeoutMS: INSTANCE_GET_TIMEOUT_MS,
+              portReadyTimeoutMS: PORT_READY_TIMEOUT_MS,
+            },
+          }),
+          new Promise<never>((_, reject) => {
+            abort.addEventListener("abort", () => reject(new Error("Container admission timed out")), { once: true });
+          }),
+        ]);
+        return closing.aborted ? "closed" : "ready";
+      } catch (err) {
+        if (closing.aborted) return "closed";
+        const step = admissionStep(err, { startedAt, capacitySince, now: Date.now() });
+        if (step.next === "fail") throw err;
+        if (step.next !== "retry") return refuse(step.next);
+        capacitySince = step.capacitySince;
+      } finally {
+        clearTimeout(timer);
+      }
+      const deadline = admissionDeadline(startedAt, capacitySince);
+      const pauseMs = Math.min(ADMISSION_RETRY_MS, deadline - Date.now());
+      await new Promise<void>((resolve) => {
+        const pause = setTimeout(resolve, pauseMs);
+        closing.addEventListener("abort", () => { clearTimeout(pause); resolve(); }, { once: true });
+      });
+      // An attempt started now could only be cut off, and might take a slot first.
+      if (!closing.aborted && Date.now() >= deadline) {
+        return refuse(capacitySince === null ? "container_starting" : "at_capacity");
+      }
+    }
+    return "closed";
+  }
+
+  override async destroy(): Promise<void> {
+    this.closing.abort();
+    await super.destroy();
+  }
+
+  /** Every SDK command goes through here (status polls, keepalive pings, edits); preview traffic does not. */
+  override async containerFetch(
+    requestOrUrl: Request | string | URL,
+    portOrInit?: number | RequestInit,
+    portParam?: number,
+  ): Promise<Response> {
+    // The SDK would boot an empty container for a call that arrives after the end.
+    if (this.closing.signal.aborted) return new Response("session ended", { status: 410 });
+    this.lastActivityAt = Date.now();
+    return super.containerFetch(requestOrUrl, portOrInit, portParam);
+  }
+
+  /** Only the status route runs commands, so the first one means a client is there. */
+  override async exec(...args: Parameters<SandboxBase["exec"]>): ReturnType<SandboxBase["exec"]> {
+    try {
+      await this.setSleepAfter(ATTENDED_SLEEP_AFTER);
+    } catch { /* the short window still renews on every poll */ }
+    return super.exec(...args);
+  }
+
+  /**
+   * End a session that only an open socket keeps awake.
+   *
+   * The SDK never expires a container while a request is in flight, and a
+   * background tab's HMR WebSocket is one, for as long as the tab exists.
+   */
+  override async alarm(...args: Parameters<SandboxBase["alarm"]>): Promise<void> {
+    if (this.ctx.container?.running && Date.now() - this.lastActivityAt >= ATTENDED_IDLE_MS) {
+      try {
+        await this.onActivityExpired();
+        // As the SDK does after its own idle stop, so it does not stop it twice.
+        this.renewActivityTimeout();
+      } catch (err) {
+        // The SDK's alarm below re-arms itself, so the stop is tried again.
+        console.warn("[session] idle stop failed:", err);
+      }
+    }
+    await super.alarm(...args);
+  }
+
   /** The SDK stops an idle container here; end its session first, without ever blocking the stop. */
   override async onActivityExpired(): Promise<void> {
+    this.closing.abort();
     try {
       const sessionId = await this.ctx.storage.get<string>(SandboxBaseWithSleep.SESSION_ID_STORAGE_KEY);
       if (sessionId) await closeIdleSession(this.env as Env, sessionId);
@@ -260,6 +384,8 @@ class SandboxBaseWithSleep extends SandboxBase {
    * the whole call and flushes it via `waitUntil` on the normal return path.
    */
   override async fetch(request: Request): Promise<Response> {
+    // An HMR client reconnects its socket on its own, so only page requests count.
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") this.lastActivityAt = Date.now();
     let response: Response;
     try {
       response = await super.fetch(request);
@@ -439,6 +565,7 @@ type SandboxLike = {
   // Best-effort framework hand-off for `container.boot_ms window_exceeded`
   // — see `SandboxBaseWithSleep#setFramework`.
   setFramework(framework: string, sessionId?: string): Promise<void>;
+  admitContainer(): Promise<AdmissionOutcome>;
 };
 // Cast the function itself so TS never instantiates its deep generic return.
 const getSandboxShallow = getSandbox as unknown as (ns: unknown, id: string) => SandboxLike;
@@ -840,7 +967,7 @@ async function writeFiles(sandbox: SandboxLike, files: Record<string, string>) {
       // we discard the result, and the first writeFile below opens a fresh one.
       // Sentry DEMOS-20 measured the sum — sessionElapsedMs 283943 for one
       // POST /api/session.
-      if (isContainerStartingFailure(err)) throw err;
+      if (isContainerRefusal(err)) throw err;
       /* dir may exist */
     }
   }
@@ -984,8 +1111,9 @@ async function handleNonProxyRequest(request: Request, env: Env, ctx: ExecutionC
         // exits (success and throw): a DELETE that landed before or during
         // this create means the container built here belongs to a client
         // that is already gone.
-        const closedWhileCreating = async (): Promise<Response | null> => {
-          if (!(await isTombstoned(env, sessionId))) return null;
+        const closedWhileCreating = async (): Promise<Response | null> =>
+          (await isTombstoned(env, sessionId)) ? closeCreate() : null;
+        const closeCreate = async (): Promise<Response> => {
           // Never skipped on a `destroyed` marker, unlike the DELETE handler: a
           // confirmed destroy here refers to the generation the DELETE tore
           // down, and the whole reason this check exists is that the create
@@ -1018,6 +1146,29 @@ async function handleNonProxyRequest(request: Request, env: Env, ctx: ExecutionC
             await putTombstone(env, sessionId, TOMBSTONE_DESTROYED);
           } catch { /* best effort */ }
           return json({ error: "session was closed while it was being created" }, 410);
+        };
+
+        // The pool is full: a refusal, not a fault, so a 503 with an
+        // envelope phrased for the visitor. The client's Sentry event keeps it
+        // countable; the log line is sampled and is only a convenience.
+        const refuseAtCapacity = async (): Promise<Response> => {
+          console.warn(
+            `[session] refused ${body.framework} session ${sessionId}: container pool at capacity`,
+          );
+          await recordUsageEvent(env, "at_capacity", body.framework);
+          void emitSessionStart("at_capacity");
+          return json({ error: AT_CAPACITY_CODE, message: atCapacityMessage }, 503);
+        };
+        const refuseStillStarting = (err: unknown): Response => {
+          console.warn(`[session] ${body.framework} session ${sessionId}: container never became ready`);
+          // Handled refusal (ADR-0041 §E.1): visible through the
+          // structured line and `error.handled` point.
+          reportDiagnostic(env, err, {
+            context: "tier2-session-container-starting",
+            routeClass: "api/session",
+          });
+          void emitSessionStart("container_starting");
+          return json({ error: CONTAINER_STARTING_CODE, message: containerStartingMessage }, 503);
         };
 
         // A tab closed while this create is in flight can only send one
@@ -1065,6 +1216,22 @@ async function handleNonProxyRequest(request: Request, env: Env, ctx: ExecutionC
             await sandbox.setFramework(body.framework, sessionId);
           } catch { /* best effort */ }
           await recordUsageEvent(env, "session_started", body.framework);
+          // A failed call (an object still on the previous release, a reset, a start
+          // that can never succeed) leaves the create to the SDK's own start below.
+          let admission: AdmissionOutcome = "ready";
+          try {
+            admission = await sandbox.admitContainer();
+          } catch (err) {
+            console.warn(`[session] admission call failed for ${sessionId}:`, err);
+          }
+          if (admission === "closed") return await closeCreate();
+          if (admission !== "ready") {
+            const closed = await closedWhileCreating();
+            if (closed) return closed;
+            return admission === "at_capacity"
+              ? await refuseAtCapacity()
+              : refuseStillStarting(new Error("The container did not start within the admission window"));
+          }
           await writeFiles(sandbox, files);
           // Boot asynchronously (returns immediately; UI polls /status for live
           // progress). Default boot seeds immutable baked dependencies, then runs
@@ -1188,65 +1355,11 @@ async function handleNonProxyRequest(request: Request, env: Env, ctx: ExecutionC
           // run the same tombstone check before surfacing the error.
           const closed = await closedWhileCreating();
           if (closed) return closed;
-          // The pool is full (DEV-2556). Today this leaves as a 500 carrying
-          // the platform's own words — "…try configuring a higher value for
-          // max_instances" — straight to a visitor, via the raw-body tier of
-          // `sessionStartMessage`. It is a refusal, not a fault: a 503 with an
-          // envelope, phrased for the person reading it, alongside the budget
-          // guardrail's denials.
-          //
-          // The outer catch no longer fires here, so this refusal has to stay
-          // legible some other way — raising `max_instances` is a spend decision
-          // and it needs evidence. That evidence is the CLIENT's Sentry event:
-          // `reportRuntimeError` in apps/authoring/src/App.tsx keeps reporting a
-          // `SessionStartError` (only `isBudgetRefusal` is suppressed, and this
-          // code is not a `budget_` one), fingerprinted
-          // `["tier2-session-start", "503", "at_capacity"]` — the trailing code
-          // is what keeps it out of the same issue as an envelope-less platform
-          // 503, which carries the same status and a completely different cause.
-          // The log line below is a convenience, NOT the signal:
-          // `observability.head_sampling_rate` is 0.1, so nine of ten are never
-          // retained.
-          //
-          // `isAtCapacityFailure` also does NOT recognise the DO "no container
-          // instance that can be provided" wording (Sentry DEMOS-32) — that
-          // pattern is teardown-only (session-lifecycle.ts): no create-path
-          // event of it exists, and telling a visitor "at capacity" for a
-          // condition we have not seen on create would be a guess.
-          if (isAtCapacityFailure(err)) {
-            console.warn(
-              `[session] refused ${body.framework} session ${sessionId}: container pool at capacity`,
-            );
-            // ADR-0040 C.1, standing per ADR-0041 §F.1: the counter D was never
-            // kept, beside the `session.start` point ADR-0040 always wanted too.
-            await recordUsageEvent(env, "at_capacity", body.framework);
-            void emitSessionStart("at_capacity");
-            return json({ error: AT_CAPACITY_CODE, message: atCapacityMessage }, 503);
-          }
-          // DEV-2857 / Sentry DEMOS-1Z & DEMOS-20. A container that never left
-          // "starting" inside the SDK's own ~140s retry budget (see
-          // `CONTAINER_STARTING_PATTERN` in session-lifecycle.ts) is a platform
-          // refusal, not a fault of the demo's code — same family as the
-          // at-capacity branch above, degrade rather than a raw 500. Placed
-          // here, in the create handler's catch, rather than inside
-          // `writeFiles` or wrapped around this call site: this catch covers
-          // `mkdir`, `writeFile`, `startProcess` AND `exposePort` (all reach the
-          // container through the same `containerFetch`), and
-          // `closedWhileCreating()` has already run above, preserving the
-          // orphan check. `startProcess` is not idempotent, so a retry must
-          // never be added around it — see the ticket for why zero attempts
-          // were added anywhere in this fix.
-          if (isContainerStartingFailure(err)) {
-            console.warn(`[session] ${body.framework} session ${sessionId}: container never became ready`);
-            // Handled refusal (ADR-0041 §E.1): visible through the
-            // structured line and `error.handled` point.
-            reportDiagnostic(env, err, {
-              context: "tier2-session-container-starting",
-              routeClass: "api/session",
-            });
-            void emitSessionStart("container_starting");
-            return json({ error: CONTAINER_STARTING_CODE, message: containerStartingMessage }, 503);
-          }
+          // Losing the container after admission: the same two refusals.
+          if (isAtCapacityFailure(err)) return await refuseAtCapacity();
+          // Never add a retry here: `startProcess` is not idempotent, and the
+          // SDK has already spent its own retry budget by now.
+          if (isContainerStartingFailure(err)) return refuseStillStarting(err);
           void emitSessionStart("error");
           // Only the genuinely unrecognised failures reach here —
           // `isAtCapacityFailure`/`isContainerStartingFailure` both returned

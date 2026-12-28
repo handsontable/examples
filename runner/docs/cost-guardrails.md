@@ -183,9 +183,27 @@ In `wrangler.jsonc`:
 | `BUDGET_*` vars | The ceiling and its thresholds (below). |
 | `max_instances` 10/5 | It is the container cap; see the arithmetic above. |
 
-`sleepAfter` stays at 5m for live sessions (10m on the builder, which only ever
-matters if `runBuild`'s teardown never runs). Given the arithmetic above this is
-a UX decision, not a cost lever.
+`sleepAfter` stays at 5m for a live session whose client is there (10m on the
+builder, which only ever matters if `runBuild`'s teardown never runs). Given the
+arithmetic above this is a UX decision, not a cost lever. It does decide how long
+an abandoned session holds one of the pool's slots, so two cases are shorter or
+bounded:
+
+- **A session nobody polls** starts with a 90 s window. The first status poll,
+  which a client sends right after its create, raises it to 5m.
+- **A tab in the background** sends no keepalive, but its HMR socket counts as a
+  request in flight, and the SDK never expires a container with one. The Durable
+  Object therefore ends a session itself after 5 minutes without an SDK command or
+  a preview page request. It checks at most every 3 minutes, so the stop comes
+  after 5 to 8 minutes. The tab shows "Restart preview" when the visitor returns.
+
+A create asks for its container before it writes any file. With a full pool it is
+refused as `at_capacity` after 10 s, or after 20 s when a start was still running at
+that point and may have won a slot. A container that does not start is refused as
+`container_starting` after 60 s. Two cases fall outside these limits: a call to the
+Durable Object that fails (a reset, or an object still on the previous release)
+leaves the create to the SDK, which retries for about 140 s, and a start failure that
+no retry can fix is a `500`.
 
 ## Layer 3 — the ceiling the Worker enforces itself
 

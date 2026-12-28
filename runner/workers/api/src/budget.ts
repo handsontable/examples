@@ -90,7 +90,8 @@ export const KV_METER_TTL_SECONDS = 60 * 60 * 24;
 const METER_FLUSH_SECONDS = 60;
 /** A gap between pings longer than the container's own idle window means the
  *  container slept in between and stopped billing — never charge the whole
- *  gap. Must stay >= the `sleepAfter` in index.ts.
+ *  gap. Must stay >= `ATTENDED_SLEEP_AFTER` in index.ts. A background tab can keep
+ *  its container up to 3 minutes longer, and those minutes are not charged.
  *
  *  Shared with the admin panel's awake/slept split (DEV-2567), which is a
  *  threshold on the same quantity for the same reason — a meter quiet for longer

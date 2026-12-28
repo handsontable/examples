@@ -47,6 +47,7 @@ function recordingSandbox() {
   const rpcs = [];
   const handoff = {};
   const sandbox = {
+    async admitContainer() { rpcs.push("admitContainer"); return "ready"; },
     async mkdir() { rpcs.push("mkdir"); },
     async writeFile() { rpcs.push("writeFile"); },
     async deleteFile() { rpcs.push("deleteFile"); },
@@ -60,9 +61,10 @@ function recordingSandbox() {
 }
 
 /** The live-preview Durable Object, with the SDK base's idle stop recorded. */
-function liveObject(env) {
+function liveObject(env, container) {
   const stored = new Map();
   const state = {
+    container,
     storage: {
       get: async (key) => stored.get(key),
       put: async (key, value) => { stored.set(key, value); },
@@ -145,4 +147,106 @@ test("an idle stop on a session already torn down emits nothing", async () => {
   await object.setFramework(handoff.framework, handoff.sessionId);
   await object.onActivityExpired();
   assert.equal(endPoints(points).length, before, "the pagehide point is the only end");
+});
+
+const MINUTE = 60_000;
+
+/** A live object whose clock the test drives, with a running container. */
+async function idleObject(t, env, handoff) {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const object = liveObject(env, { running: true });
+  await object.setFramework(handoff.framework, handoff.sessionId);
+  return object;
+}
+
+test("a tab that only holds its HMR socket open is ended after 5 minutes", async (t) => {
+  const { env, points } = countingEnv();
+  const { sessionId, handoff } = await createSession(env);
+  const object = await idleObject(t, env, handoff);
+
+  await object.fetch(new Request("https://preview.test/", {
+    headers: { "x-sandbox-preview-proxy": "1", Upgrade: "websocket" },
+  }));
+  t.mock.timers.tick(5 * MINUTE - 1);
+  await object.alarm();
+  assert.equal(object.idleStops ?? 0, 0, "still inside the window");
+
+  // The socket reconnecting is not activity, so it must not extend the window.
+  await object.fetch(new Request("https://preview.test/", {
+    headers: { "x-sandbox-preview-proxy": "1", Upgrade: "websocket" },
+  }));
+  t.mock.timers.tick(1);
+  await object.alarm();
+  assert.equal(object.idleStops, 1);
+  assert.equal(endPoints(points)[0].blobs[8], "sleep_after");
+  assert.equal(await env.CACHE.get(`session-tombstone:${sessionId}`), "slept");
+  assert.equal(object.alarms, 2, "the SDK's alarm loop runs every time, or the object never wakes again");
+});
+
+test("a keepalive ping or a preview page request keeps the session", async (t) => {
+  const { env } = countingEnv();
+  const { handoff } = await createSession(env);
+  const object = await idleObject(t, env, handoff);
+
+  t.mock.timers.tick(4 * MINUTE);
+  await object.exec("true");
+  t.mock.timers.tick(4 * MINUTE);
+  await object.alarm();
+  assert.equal(object.idleStops ?? 0, 0, "pinged 4 minutes ago");
+
+  await object.fetch(new Request("https://preview.test/", { headers: { "x-sandbox-preview-proxy": "1" } }));
+  t.mock.timers.tick(4 * MINUTE);
+  await object.alarm();
+  assert.equal(object.idleStops ?? 0, 0, "page requested 4 minutes ago");
+});
+
+test("an object recreated in front of a running container does not stop it at once", async (t) => {
+  const { env } = countingEnv();
+  const { handoff } = await createSession(env);
+  const object = await idleObject(t, env, handoff);
+  await object.alarm();
+  assert.equal(object.idleStops ?? 0, 0);
+});
+
+test("a stop that fails does not break the SDK's alarm loop", async (t) => {
+  const { env } = countingEnv();
+  const { handoff } = await createSession(env);
+  const object = await idleObject(t, env, handoff);
+  object.onActivityExpired = async () => { throw new Error("signal failed"); };
+  t.mock.timers.tick(5 * MINUTE);
+  await object.alarm();
+  assert.equal(object.alarms, 1);
+});
+
+test("a ping that arrives while the container is being stopped does not boot a new one", async () => {
+  const { env } = countingEnv();
+  const { handoff } = await createSession(env);
+  for (const end of ["onActivityExpired", "destroy"]) {
+    const object = liveObject(env);
+    await object.setFramework(handoff.framework, handoff.sessionId);
+    assert.equal((await object.containerFetch("http://localhost:3000/")).status, 200);
+    await object[end]();
+    assert.equal((await object.containerFetch("http://localhost:3000/")).status, 410, end);
+  }
+});
+
+test("an alarm on a stopped container ends nothing", async (t) => {
+  const { env, points } = countingEnv();
+  const { handoff } = await createSession(env);
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const object = liveObject(env, { running: false });
+  await object.setFramework(handoff.framework, handoff.sessionId);
+  t.mock.timers.tick(60 * MINUTE);
+  await object.alarm();
+  assert.equal(object.idleStops ?? 0, 0);
+  assert.equal(endPoints(points).length, 0);
+  assert.equal(object.alarms, 1);
+});
+
+test("a session nobody polls gets a short idle window, and the first poll gives it the full one", async () => {
+  const { env } = countingEnv();
+  const object = liveObject(env);
+  assert.equal(object.sleepAfter, "90s");
+  await object.exec("true");
+  assert.equal(object.sleepAfter, "5m");
 });

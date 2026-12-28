@@ -1012,8 +1012,8 @@ function LiveSessionsSection({
         on a clean teardown, but it is kept for 24 hours otherwise — so a client that vanished without
         one (killed tab, dropped <code>pagehide</code> request) leaves a row here long after its
         container scaled to zero and stopped billing. Those rows are the <em>slept</em> ones, hidden by
-        default. A backgrounded tab whose HMR socket is still holding its container awake also reads as
-        slept, because the keepalive that ticks the meter is suppressed while the tab is hidden.
+        default. A background tab also reads as slept a few minutes before its container is stopped,
+        because the keepalive that ticks the meter is suppressed while the tab is hidden.
         {page.truncated && " More meters exist than this scan reads; counts are a lower bound."}
       </p>
     </Section>
