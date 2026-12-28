@@ -764,7 +764,8 @@ export async function getDemo(env: Env, id: string): Promise<DemoRow | null> {
   const cached = await env.CACHE.get(cacheKey, "json");
   if (cached) return cached as DemoRow;
   const row = await env.DB.prepare("SELECT * FROM demos WHERE id = ?").bind(id).first<DemoRow>();
-  if (row) await env.CACHE.put(cacheKey, JSON.stringify(row), { expirationTtl: 300 });
+  // KV allows one write per key per second, so a burst of cold reads can be refused; the row is still good.
+  if (row) await env.CACHE.put(cacheKey, JSON.stringify(row), { expirationTtl: 300 }).catch(() => {});
   return row;
 }
 
@@ -855,6 +856,22 @@ export function serveOutcome(status: number): "2xx" | "304" | "4xx" | "5xx" | nu
   return null;
 }
 
+/** Builds that write one document per route, so a path with no object is a real miss. */
+const PRERENDERED_FRAMEWORKS = new Set(["next.js", "next-shadcn.js", "astro"]);
+
+/**
+ * Whether a path with no object of its own may be a client-side route, answered
+ * with `index.html`. Anything else must be a 404: a 200 document at every path
+ * gives a crawler an endless supply of nested URLs.
+ */
+function mayBeClientRoute(framework: string, path: string): boolean {
+  if (PRERENDERED_FRAMEWORKS.has(framework)) return false;
+  const last = path.split("/").pop() ?? "";
+  const dot = last.lastIndexOf(".");
+  // Only extensions a build emits, so a route like `/users/john.doe` still works.
+  return dot === -1 || !Object.hasOwn(CONTENT_TYPES, last.slice(dot + 1).toLowerCase());
+}
+
 /** Serve a built static asset for /d/:id/* (or /embed/:id/*). */
 export async function serveDemoAsset(
   env: Env,
@@ -939,7 +956,10 @@ export async function serveDemoAsset(
     return new Response("Not found", { status: 404 });
   }
   // R2 throws on an object key over 1024 bytes; an overlong path cannot name an object, so skip it.
-  const candidates = (clean === "" ? ["index.html"] : [clean, `${clean}/index.html`, "index.html"])
+  const own = clean === "" ? ["index.html"] : [clean, `${clean}/index.html`];
+  if (clean !== "" && PRERENDERED_FRAMEWORKS.has(row.framework)) own.push(`${clean}.html`);
+  const fallbackAllowed = clean !== "" && mayBeClientRoute(row.framework, clean);
+  const candidates = (fallbackAllowed ? [...own, "index.html"] : own)
     .filter((c) => r2KeyFits(row.r2_prefix + c));
 
   let obj: R2ObjectBodyText | null = null;
@@ -948,6 +968,11 @@ export async function serveDemoAsset(
     obj = await env.ARTIFACTS.get(row.r2_prefix + c);
     if (obj) { hitPath = c; break; }
   }
+  const isFallback = obj !== null && !own.includes(hitPath);
+  // The build states below describe a demo with no artifact at all; a path missing from
+  // an artifact that exists is a 404 even while a rebuild runs or after one failed.
+  const missingFromArtifact = !obj && clean !== "" && !fallbackAllowed
+    && (await env.ARTIFACTS.head(`${row.r2_prefix}index.html`)) !== null;
   // The row exists but the artifact doesn't. Before 0007 that could only mean a
   // build that never uploaded or a path the framework build never emitted; the
   // async MCP path adds two legitimate ways to be here — the first build is still
@@ -958,7 +983,7 @@ export async function serveDemoAsset(
   // because updateDemo/markSnapshotFailed both invalidate the KV row cache.
   if (!obj) {
     // A refresh claimed for a demo whose first build failed is a first build again.
-    const buildState = refresh ? "building" : demoBuildState(row, Date.now());
+    const buildState = refresh ? "building" : missingFromArtifact ? "ready" : demoBuildState(row, Date.now());
     if (buildState === "building") {
       if (isDocRequest) record(503, 0);
       return html
@@ -1042,7 +1067,11 @@ export async function serveDemoAsset(
     // ADR §C.5: the standalone lite reporter rides the same seam, last —
     // after the scheme/root-path rewrites settle the document's final shape, so
     // its `insertInjectedTag` head/body detection sees exactly what ships.
-    const withScheme = injectSchemeIntoHtml(rewriteHtmlRoots(await obj.text()));
+    const source = await obj.text();
+    const rooted = isFallback
+      ? anchorHtmlRefs(source, `/${opts.embed ? "embed" : "d"}/${row.id}/`)
+      : rewriteHtmlRoots(source);
+    const withScheme = injectSchemeIntoHtml(rooted);
     // R2 objects `env.ARTIFACTS.put` never carry a `Content-Encoding` (this
     // Worker's own puts never set one) — `null` is always the real answer
     // here, not a guess; the guard still runs, the same defence-in-depth
@@ -1078,6 +1107,23 @@ function rewriteHtmlRoots(html: string): string {
     .replace(/(url\(\s*["']?)\/(?!\/)/gi, "$1")
     .replace(/\\"\/_next\//g, '\\"_next/')
     .replace(/"\/_next\//g, '"_next/');
+}
+
+/**
+ * Point the refs of an `index.html` served at a deeper path at the demo's own root,
+ * where the build expects them to resolve. `#`, `?`, `//`, `../` and `scheme:` refs
+ * are left alone, and so are script bodies. Not for documents served at their own path:
+ * a stored Turbopack runtime matches the raw `src="_next/…"` (`patchTurbopackRuntime`).
+ */
+function anchorHtmlRefs(html: string, base: string): string {
+  const anchorTag = (tag: string): string => tag.replace(
+    /(\s(?:src|href)\s*=\s*["'])(?:\/(?!\/)|\.\/|(?=[\w@])(?![a-z][a-z0-9+.-]*:))/gi,
+    (_match, attr: string) => attr + base,
+  );
+  return html
+    .replace(/(<script\b[^>]*>)([\s\S]*?<\/script>)|<[a-z][^>]*>/gi, (tag, open?: string, body?: string) =>
+      open === undefined ? anchorTag(tag) : anchorTag(open) + body)
+    .replace(/(url\(\s*["']?)\/(?!\/)/gi, (_match, open: string) => open + base);
 }
 
 // R2 types (avoid importing the heavy generated types here).

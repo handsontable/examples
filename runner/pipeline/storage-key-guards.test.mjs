@@ -58,6 +58,7 @@ function strictR2(r2) {
     rejected,
     puts: r2.puts,
     async get(key) { guard(key); return r2.get(key); },
+    async head(key) { guard(key); return r2.head(key); },
     async put(key, value, options) { guard(key); return r2.put(key, value, options); },
     delete: (key) => r2.delete(key),
     list: (options) => r2.list(options),

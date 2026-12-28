@@ -355,6 +355,15 @@ Demos must be embeddable as an iframe on docs pages such as
 - The `/d/:id` share link (client-facing, opened directly) stays framable-nowhere
   by default; `/embed/:id` is the docs-only framed variant.
 
+### Paths the build did not emit
+
+Under both `/d/:id/` and `/embed/:id/`, a path with no object of its own is served the
+demo's `index.html` only when it may be a client-side route, with the document's refs
+anchored to the demo's root so nested routes load their assets. A path ending in a file
+extension the build emits, and any missing path of a Next.js or Astro demo (one document
+per route), is a 404: a document at every path gives crawlers endless nested URLs.
+`apps/authoring/public/robots.txt` keeps crawlers out of both prefixes and `/api/`.
+
 ### Generating the embed URL is login-gated
 
 The **"Copy embed URL / Generate embeddable link"** control is shown **only to
