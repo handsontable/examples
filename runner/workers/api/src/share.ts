@@ -856,7 +856,13 @@ export function serveOutcome(status: number): "2xx" | "304" | "4xx" | "5xx" | nu
   return null;
 }
 
-/** Builds that write one document per route, so a path with no object is a real miss. */
+/** File extensions that never end a client-side route. */
+const FILE_EXTENSIONS = new Set([
+  ...Object.keys(CONTENT_TYPES),
+  "avif", "bmp", "cjs", "csv", "env", "eot", "htm", "mp3", "mp4", "otf", "pdf", "php", "webm", "webmanifest", "xml", "zip",
+]);
+
+/** Builds that write one document per route and ship no client-side router, unlike Nuxt's. */
 const PRERENDERED_FRAMEWORKS = new Set(["next.js", "next-shadcn.js", "astro"]);
 
 /**
@@ -868,8 +874,8 @@ function mayBeClientRoute(framework: string, path: string): boolean {
   if (PRERENDERED_FRAMEWORKS.has(framework)) return false;
   const last = path.split("/").pop() ?? "";
   const dot = last.lastIndexOf(".");
-  // Only extensions a build emits, so a route like `/users/john.doe` still works.
-  return dot === -1 || !Object.hasOwn(CONTENT_TYPES, last.slice(dot + 1).toLowerCase());
+  // Known extensions only, so a route like `/users/john.doe` still works.
+  return dot === -1 || !FILE_EXTENSIONS.has(last.slice(dot + 1).toLowerCase());
 }
 
 /** Serve a built static asset for /d/:id/* (or /embed/:id/*). */
@@ -955,10 +961,10 @@ export async function serveDemoAsset(
     if (isDocRequest) record(404, 0);
     return new Response("Not found", { status: 404 });
   }
-  // R2 throws on an object key over 1024 bytes; an overlong path cannot name an object, so skip it.
   const own = clean === "" ? ["index.html"] : [clean, `${clean}/index.html`];
   if (clean !== "" && PRERENDERED_FRAMEWORKS.has(row.framework)) own.push(`${clean}.html`);
   const fallbackAllowed = clean !== "" && mayBeClientRoute(row.framework, clean);
+  // R2 throws on an object key over 1024 bytes; an overlong path cannot name an object, so skip it.
   const candidates = (fallbackAllowed ? [...own, "index.html"] : own)
     .filter((c) => r2KeyFits(row.r2_prefix + c));
 
@@ -973,7 +979,7 @@ export async function serveDemoAsset(
   // an artifact that exists is a 404 even while a rebuild runs or after one failed.
   const missingFromArtifact = !obj && clean !== "" && !fallbackAllowed
     && (await env.ARTIFACTS.head(`${row.r2_prefix}index.html`)) !== null;
-  // The row exists but the artifact doesn't. Before 0007 that could only mean a
+  // Nothing to serve. Before 0007 that could only mean a
   // build that never uploaded or a path the framework build never emitted; the
   // async MCP path adds two legitimate ways to be here — the first build is still
   // running, or it failed and there was no earlier artifact to keep serving. The
@@ -1057,6 +1063,7 @@ export async function serveDemoAsset(
   // which would escape the prefix and hit the SPA at the site root. Rewrite the
   // HTML entry's root-absolute refs to relative so they resolve under the prefix
   // (the /d/:id -> /d/:id/ redirect guarantees a trailing slash to resolve against).
+  // The fallback document sits at an arbitrary depth, so its refs are anchored instead.
   if (hitPath.endsWith(".html")) {
     // The colour-scheme receiver rides along with the root-path fix (DEV-2561):
     // `/d/:id` is what full mode frames, and a maximised demo that stopped
@@ -1109,21 +1116,29 @@ function rewriteHtmlRoots(html: string): string {
     .replace(/"\/_next\//g, '"_next/');
 }
 
+/** The start of a ref that points into the build: `/x`, `./x` or `x`, but not `//`, `../`, `#`, `?` or `scheme:`. */
+const BUILD_REF = String.raw`(?:\/(?!\/)|\.\/|(?![a-z][a-z0-9+.-]*:)(?=[^\s"'<>()#?/.\\{$&]))`;
+const ATTR_REF = new RegExp(String.raw`(\s(?:src|href)\s*=\s*["']?\s*)${BUILD_REF}`, "gi");
+const CSS_REF = new RegExp(String.raw`(url\(\s*["']?\s*)${BUILD_REF}`, "gi");
+
 /**
  * Point the refs of an `index.html` served at a deeper path at the demo's own root,
- * where the build expects them to resolve. `#`, `?`, `//`, `../` and `scheme:` refs
- * are left alone, and so are script bodies. Not for documents served at their own path:
- * a stored Turbopack runtime matches the raw `src="_next/…"` (`patchTurbopackRuntime`).
+ * where the build expects them to resolve. Script bodies are left as built. Not for
+ * documents served at their own path: a stored Turbopack runtime matches the raw
+ * `src="_next/…"` (`patchTurbopackRuntime`).
  */
 function anchorHtmlRefs(html: string, base: string): string {
-  const anchorTag = (tag: string): string => tag.replace(
-    /(\s(?:src|href)\s*=\s*["'])(?:\/(?!\/)|\.\/|(?=[\w@])(?![a-z][a-z0-9+.-]*:))/gi,
-    (_match, attr: string) => attr + base,
-  );
-  return html
-    .replace(/(<script\b[^>]*>)([\s\S]*?<\/script>)|<[a-z][^>]*>/gi, (tag, open?: string, body?: string) =>
-      open === undefined ? anchorTag(tag) : anchorTag(open) + body)
-    .replace(/(url\(\s*["']?)\/(?!\/)/gi, (_match, open: string) => open + base);
+  const withBase = (_match: string, before: string): string => before + base;
+  const anchor = (markup: string): string => markup
+    .replace(/<[a-z](?:"[^"]*"|'[^']*'|[^"'>])*>/gi, (tag) => tag.replace(ATTR_REF, withBase))
+    .replace(CSS_REF, withBase);
+  return html.split(/(?=<script\b)/i).map((chunk) => {
+    if (!/^<script\b/i.test(chunk)) return anchor(chunk);
+    const bodyStart = chunk.indexOf(">") + 1;
+    const bodyEnd = chunk.search(/<\/script/i);
+    const end = bodyEnd === -1 ? chunk.length : bodyEnd;
+    return anchor(chunk.slice(0, bodyStart)) + chunk.slice(bodyStart, end) + anchor(chunk.slice(end));
+  }).join("");
 }
 
 // R2 types (avoid importing the heavy generated types here).

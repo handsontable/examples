@@ -83,7 +83,7 @@ test("a failed cache write does not fail the view", async () => {
 for (const prefix of PREFIXES) {
   test(`${prefix}: a missing file is a plain 404 and not a view`, async () => {
     const { get, serves } = setup(viteFiles());
-    for (const path of ["assets/nope.css", "assets/nope.js", "orders/assets/nope.js", "logo.PNG"]) {
+    for (const path of ["assets/nope.css", "assets/nope.js", "orders/assets/nope.js", "logo.PNG", "feed.xml", "site.webmanifest", "font.otf", "wp-login.php"]) {
       const res = await get(prefix + path);
       assert.equal(res.status, 404, path);
       assert.doesNotMatch(await res.text(), /<html/i, path);
@@ -136,6 +136,31 @@ for (const prefix of PREFIXES) {
     assert.deepEqual([...seen].map((u) => new URL(u).pathname.slice(prefix.length)).sort(), [
       "about", "assets/index-a1.css", "assets/index-a1.js", "favicon.svg", "team/list", "x/y/",
     ]);
+  });
+
+  test(`${prefix}: every way of writing a relative link stays inside the fixed set`, async () => {
+    const links = ["<a href=about/>a</a>", '<a href=" about/">a</a>', '<a title="a > b" href="about/">a</a>',
+      '<a href="~me/">a</a>', '<a href="-x/">a</a>', '<a href="\u017c\u00f3\u0142w/">a</a>'];
+    for (const link of links) {
+      const { get } = setup({ "index.html": `<html><head></head><body>${link}</body></html>` });
+      const res = await get(`${prefix}x/y/`);
+      const [, href] = /<a [^<]*href=\s*"?\s*([^"\s>]+)/.exec(await res.text());
+      assert.ok(href.startsWith(prefix), `${link} became ${href}`);
+    }
+  });
+
+  test(`${prefix}: a deep link anchors <base> and CSS urls, and leaves script bodies as built`, async () => {
+    const script = `<script>const src = "/api/x", bg = "url(/api/y)", tag = '<a href="/z">';</script>`;
+    const { get } = setup({
+      "index.html": `<html><head><base href="/"><style>a{background:url(/a.png)}b{background:url("./b.png")}` +
+        `c{background:url(data:image/png;base64,AA)}</style>${script}</head><body></body></html>`,
+    });
+    const html = await (await get(`${prefix}orders/5`)).text();
+    assert.ok(html.includes(`<base href="${prefix}">`));
+    assert.ok(html.includes(`url(${prefix}a.png)`));
+    assert.ok(html.includes(`url("${prefix}b.png")`));
+    assert.ok(html.includes("url(data:image/png;base64,AA)"));
+    assert.ok(html.includes(script));
   });
 
   test(`${prefix}: refs that do not point into the build are left alone`, async () => {
