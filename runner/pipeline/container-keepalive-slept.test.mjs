@@ -114,7 +114,9 @@ async function pointedRuntime(t) {
     for (let i = 0; i < 5; i += 1) await settle();
   };
 
-  return { runtime, iframe, errors, answerWith, pings, restore };
+  const setNext = (make) => { next = make; };
+
+  return { runtime, iframe, errors, answerWith, setNext, pings, restore };
 }
 
 test("a keepalive 410 session_slept surfaces the server's sentence and stops pinging", async (t) => {
@@ -142,6 +144,76 @@ test("a plain keepalive 410 (closed elsewhere) stays silent", async (t) => {
     await h.answerWith(() => goneResponse({ error: "session closed" }));
     assert.equal(h.errors.length, 0);
     assert.equal(h.iframe.src, PREVIEW_URL);
+  } finally {
+    h.restore();
+  }
+});
+
+/** A `document` whose visibility the test switches. */
+function fakeDocument(t) {
+  const listeners = new Set();
+  const before = globalThis.document;
+  const doc = {
+    visibilityState: "visible",
+    addEventListener: (type, fn) => { if (type === "visibilitychange") listeners.add(fn); },
+    removeEventListener: (type, fn) => { if (type === "visibilitychange") listeners.delete(fn); },
+  };
+  globalThis.document = doc;
+  t.after(() => { globalThis.document = before; });
+  const show = (state) => {
+    doc.visibilityState = state;
+    for (const fn of [...listeners]) fn();
+  };
+  return Object.assign(show, { listeners });
+}
+
+test("coming back to the tab pings at once, so a slept demo says so without a minute's wait", async (t) => {
+  const show = fakeDocument(t);
+  const h = await pointedRuntime(t);
+  try {
+    const before = h.pings();
+    show("hidden");
+    assert.equal(h.pings(), before, "hiding the tab is not activity");
+    h.setNext(() => goneResponse({ error: "session_slept", message: "Paused. Restart the preview." }));
+    show("visible");
+    assert.equal(h.pings(), before + 1);
+    for (let i = 0; i < 5; i += 1) await settle();
+    assert.equal(h.errors.length, 1);
+
+    show("hidden");
+    show("visible");
+    assert.equal(h.pings(), before + 1, "an ended session is not pinged again");
+  } finally {
+    h.restore();
+  }
+});
+
+test("a tick and a tab coming back can overlap, and the end is reported once", async (t) => {
+  const show = fakeDocument(t);
+  const h = await pointedRuntime(t);
+  try {
+    h.setNext(() => goneResponse({ error: "session_slept", message: "Paused. Restart the preview." }));
+    const before = h.pings();
+    show("visible");
+    t.mock.timers.tick(KEEPALIVE_MS);
+    assert.equal(h.pings(), before + 2, "both requests are in flight");
+    for (let i = 0; i < 5; i += 1) await settle();
+    assert.equal(h.errors.length, 1);
+  } finally {
+    h.restore();
+  }
+});
+
+test("a disposed runtime does not ping when the tab comes back", async (t) => {
+  const show = fakeDocument(t);
+  const h = await pointedRuntime(t);
+  try {
+    assert.equal(show.listeners.size, 1);
+    h.runtime.dispose();
+    assert.equal(show.listeners.size, 0, "the page must not keep a disposed runtime alive");
+    const before = h.pings();
+    show("visible");
+    assert.equal(h.pings(), before);
   } finally {
     h.restore();
   }

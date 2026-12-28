@@ -629,7 +629,7 @@ Alert state (firing, resolved, last notified) lives in Durable Object storage: a
 notifies once when it fires and once when it resolves, never on every tick. Thresholds are
 starting values, tuned after launch: preview-ready below 97 % (Tier-1) or 95 % (Tier-2)
 over 6 h, evaluated per tier only with at least 10 non-abandoned previews and at least 3 failed (error or timeout) in that window (`preview.ready_ms` carries no demo or session id, so the failures cannot be required to span distinct sources); Tier-2 liveness fires when no Tier-2 preview reached `ready` in 6 h with at least 5 non-abandoned attempts; Tier-2 slow previews fire when the `ready` time-to-ready p95 is above 180 s over 6 h with at least 10 `ready` previews (a starting value above today's worst per-framework p95 of 167 s);
-session start p95 above 20 s, evaluated only with at least 20 `ready` starts in the hour
+session start p95 above 20 s, evaluated only with at least 20 `ready` starts in the hour, at least 5 of them above 20 s
 (below either floor the rule is not firing, so a firing alert resolves through the normal path); `at_capacity` above 5/h; 5xx above 1 % over
 1 h, evaluated only with at least 100 requests after the exclusions (at 1 % one error exceeds the threshold only below 100 requests, so a single 500 cannot page);
 LiteLLM errors above 5 % over 1 h, evaluated only with at least 20 non-denied calls (same reasoning at 5 %); compile errors on one `ht_major` doubling day over

@@ -42,7 +42,7 @@ export const TOMBSTONE_DESTROYED = "destroyed";
 /** The SDK is stopping the container after `sleepAfter`; the gate answers `session_slept` so the tab can offer a restart. */
 export const TOMBSTONE_SLEPT = "slept";
 
-/** Ten minutes, comfortably past `sleepAfter = "5m"` in `index.ts`: a marker
+/** Ten minutes, comfortably past `ATTENDED_SLEEP_AFTER` in `index.ts`: a marker
  *  must outlive the container it guards, or a straggler request resurrects one
  *  under a dead id. Also the ceiling on how long a DELETE stays idempotent. */
 export const TOMBSTONE_TTL_SECONDS = 600;
@@ -99,18 +99,19 @@ const MAX_CAUSE_DEPTH = 5;
 
 /** Test a message pattern against an error and its causes.
  *
- *  Non-`Error` throws answer false everywhere: these strings are raised by
- *  workerd and by the containers SDK, both of which throw real Errors, so a
- *  bare string carrying the same words is somebody else's — and unrecognised is
- *  the safe answer for every caller here. */
+ *  A bare string answers false everywhere: these messages are raised by workerd
+ *  and by the containers SDK, which both throw error objects, so a string with
+ *  the same words is somebody else's. The check reads `message` instead of using
+ *  `instanceof`, because the runtime may raise them in another realm. */
 function messageMatches(err: unknown, pattern: RegExp): boolean {
   const seen = new Set<unknown>();
   let current: unknown = err;
   for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth += 1) {
-    if (!(current instanceof Error) || seen.has(current)) return false;
+    if (typeof current !== "object" || current === null || seen.has(current)) return false;
     seen.add(current);
-    if (pattern.test(current.message)) return true;
-    current = current.cause;
+    const { message, cause } = current as { message?: unknown; cause?: unknown };
+    if (typeof message === "string" && pattern.test(message)) return true;
+    current = cause;
   }
   return false;
 }
@@ -131,8 +132,9 @@ const NOT_RUNNING_PATTERN = /container is not running/i;
  *  which is what makes this a missed wording and not a missing fix). Like
  *  NOT_RUNNING and AT_CAPACITY, and unlike SERVICE_UNREACHABLE, it says the
  *  platform never handed us an instance, so there is no slot left to reclaim.
- *  Teardown-only on purpose: see `isAtCapacityFailure` below. */
-const NO_INSTANCE_PATTERN = /no container instance that can be provided/i;
+ *  A create sees it too, also when the pool is not full, so it reads as
+ *  "still starting" there and never as "at capacity". */
+const NO_INSTANCE_PATTERN = /no container instance (?:that can be provided|available at this time)/i;
 
 /**
  * The wording a *create* sees while a container is still booting, not yet
@@ -202,9 +204,9 @@ export function isExpectedTeardownFailure(err: unknown): boolean {
  * supports the sentence below. "The container is not running" and "the service
  * is unreachable" are different faults, and the client already has an honest
  * tier for an unavailable service (`sessionStartMessage`, DEV-2553). The DO
- * "no container instance that can be provided" wording (Sentry DEMOS-32) is
- * recognised on teardown and deliberately not here: no create-path event of it
- * exists, so widening this predicate for it would be a guess dressed as a fact.
+ * "no container instance that can be provided" wording is deliberately not here:
+ * the platform also raises it while the pool has free slots, so a create reports
+ * it as a container that did not start in time.
  */
 export function isAtCapacityFailure(err: unknown): boolean {
   return messageMatches(err, AT_CAPACITY_PATTERN);
@@ -214,10 +216,70 @@ export function isAtCapacityFailure(err: unknown): boolean {
  * Whether a failed *create* is a container that never finished booting inside
  * the SDK's own retry budget — see `CONTAINER_STARTING_PATTERN` above for why
  * this is the exhausted end of a loop this repo does not own, and never a
- * signal to retry again ourselves.
+ * signal to retry again ourselves. An instance the platform never provided is
+ * the same thing to a visitor.
  */
 export function isContainerStartingFailure(err: unknown): boolean {
-  return messageMatches(err, CONTAINER_STARTING_PATTERN);
+  return messageMatches(err, CONTAINER_STARTING_PATTERN) || messageMatches(err, NO_INSTANCE_PATTERN);
+}
+
+/** Whether a failed sandbox call means there is no container to talk to, so every
+ *  further call would cost another full SDK retry budget. */
+export function isContainerRefusal(err: unknown): boolean {
+  return isAtCapacityFailure(err) || isContainerStartingFailure(err);
+}
+
+// ---- admission: asking for a container before any file is written ----------
+
+/** What `admitContainer()` answers. Returned rather than thrown, because a refusal is not a fault to report. */
+export type AdmissionOutcome = "ready" | "at_capacity" | "container_starting" | "closed";
+
+/** How long a create waits for a slot in a full pool. Long enough for a slot that is just being freed. */
+export const CAPACITY_WAIT_MS = 10_000;
+
+/** How long a create waits for its container to start at all. */
+export const CONTAINER_START_WAIT_MS = 60_000;
+
+/** Extra time for an attempt already running when the capacity limit passes. A full
+ *  pool refuses at once, so an attempt that lasts has probably won a slot and is booting. */
+export const CAPACITY_BOOT_GRACE_MS = 10_000;
+
+/** Pause between two start attempts. */
+export const ADMISSION_RETRY_MS = 2_000;
+
+/** The SDK's own list of start failures that no retry can fix (`isPermanentStartupError`). */
+const PERMANENT_START_PATTERN =
+  /ran out of memory|too many subprocesses|no application that matches|no container application assigned|no such image|did not call start/i;
+
+/** When no further attempt is made: the capacity limit applies from the first capacity error on. */
+export function admissionDeadline(startedAt: number, capacitySince: number | null): number {
+  const startDeadline = startedAt + CONTAINER_START_WAIT_MS;
+  return capacitySince === null ? startDeadline : Math.min(startDeadline, capacitySince + CAPACITY_WAIT_MS);
+}
+
+/** When an attempt that is still running is cut off. */
+export function attemptDeadline(startedAt: number, capacitySince: number | null): number {
+  const startDeadline = startedAt + CONTAINER_START_WAIT_MS;
+  return capacitySince === null
+    ? startDeadline
+    : Math.min(startDeadline, capacitySince + CAPACITY_WAIT_MS + CAPACITY_BOOT_GRACE_MS);
+}
+
+/**
+ * What to do after a failed start attempt.
+ *
+ * `capacitySince` is carried from one attempt to the next, because a full pool
+ * answers with other errors in between and those must not restart its clock.
+ * Unknown errors are retried, as the SDK does for its own starts.
+ */
+export function admissionStep(
+  err: unknown,
+  state: { startedAt: number; capacitySince: number | null; now: number },
+): { next: "retry" | "at_capacity" | "container_starting" | "fail"; capacitySince: number | null } {
+  if (messageMatches(err, PERMANENT_START_PATTERN)) return { next: "fail", capacitySince: state.capacitySince };
+  const capacitySince = state.capacitySince ?? (isAtCapacityFailure(err) ? state.now : null);
+  if (state.now < admissionDeadline(state.startedAt, capacitySince)) return { next: "retry", capacitySince };
+  return { next: capacitySince === null ? "container_starting" : "at_capacity", capacitySince };
 }
 
 /** Machine-readable reason on the 503 envelope. `sessionStartMessage` in

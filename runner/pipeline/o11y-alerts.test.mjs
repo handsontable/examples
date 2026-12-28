@@ -1350,7 +1350,7 @@ test("preview rules: failures on ht_major 'next' never page, release failures in
 test("sessionStartP95Rule: over 20s fires, under does not; outcome='ready' filter is real, not decorative", async () => {
   const over = makeFakeAeQuery([
     ...Array.from({ length: 19 }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 5000 })),
-    ...Array.from({ length: 2 }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 30_000 })),
+    ...Array.from({ length: 5 }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 30_000 })),
   ]);
   const overResult = await sessionStartP95Rule({}, over.queryFn);
   assert.equal(overResult.firing, true, `expected p95 > 20s: ${overResult.detail}`);
@@ -1378,11 +1378,11 @@ test("sessionStartP95Rule: over 20s fires, under does not; outcome='ready' filte
   assert.equal(filteredResult.firing, false, "the at_capacity row's huge duration must be excluded by the outcome filter");
 });
 
-test("sessionStartP95Rule sample floor: 19 ready starts with a 103.9s p95 do not fire, 20 do", async () => {
+test("sessionStartP95Rule sample floor: 19 ready starts with 5 slow ones do not fire, 20 do", async () => {
   assert.equal(SESSION_START_P95_MIN_SAMPLES, 20);
   const below = await sessionStartP95Rule({}, makeFakeAeQuery([
-    ...Array.from({ length: 17 }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 5000 })),
-    ...Array.from({ length: 2 }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 103_900 })),
+    ...Array.from({ length: 14 }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 5000 })),
+    ...Array.from({ length: 5 }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 103_900 })),
   ]).queryFn);
   assert.equal(below.firing, false, `below the floor the p95 is not evaluated: ${below.detail}`);
   assert.match(below.detail, /19 ready session\.start/);
@@ -1391,13 +1391,29 @@ test("sessionStartP95Rule sample floor: 19 ready starts with a 103.9s p95 do not
   assert.equal(one.firing, false, "a single slow start");
 
   const atFloor = await sessionStartP95Rule({}, makeFakeAeQuery([
-    ...Array.from({ length: 18 }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 5000 })),
-    ...Array.from({ length: 2 }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 103_900 })),
+    ...Array.from({ length: 15 }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 5000 })),
+    ...Array.from({ length: 5 }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 103_900 })),
   ]).queryFn);
   assert.equal(atFloor.firing, true, atFloor.detail);
 
   const healthy = await sessionStartP95Rule({}, makeFakeAeQuery(Array.from({ length: 40 }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 5000 }))).queryFn);
   assert.equal(healthy.firing, false);
+});
+
+test("sessionStartP95Rule: a few slow starts in a quiet hour do not fire, however slow they are", async () => {
+  const hour = (fast, slow) => makeFakeAeQuery([
+    ...Array.from({ length: fast }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 5000 })),
+    ...Array.from({ length: slow }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 103_900 })),
+  ]).queryFn;
+  for (const [fast, slow] of [[18, 2], [16, 4]]) {
+    const result = await sessionStartP95Rule({}, hour(fast, slow));
+    assert.equal(result.firing, false, result.detail);
+    assert.match(result.detail, new RegExp(`${slow} start\\(s\\) above 20s`));
+  }
+  const enough = await sessionStartP95Rule({}, hour(15, 5));
+  assert.equal(enough.firing, true, enough.detail);
+  const diluted = await sessionStartP95Rule({}, hour(200, 5));
+  assert.equal(diluted.firing, false, "5 slow of 205 is a healthy p95");
 });
 
 test("sessionStartP95Rule sample floor: non-ready starts do not count toward the floor", async () => {
@@ -1415,8 +1431,8 @@ test("sessionStartP95Rule sample floor: a firing alert resolves once ready start
   const deps = { inboxWriter: writer, postSlack: async (t) => slackCalls.push(t), aeSink: fakeAeSink(), commonAttrs: COMMON_ATTRS, nowMs: 1000 };
 
   const firing = await sessionStartP95Rule({}, makeFakeAeQuery([
-    ...Array.from({ length: 18 }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 5000 })),
-    ...Array.from({ length: 2 }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 103_900 })),
+    ...Array.from({ length: 15 }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 5000 })),
+    ...Array.from({ length: 5 }, () => ({ metric: "session.start", outcome: "ready", duration_ms: 103_900 })),
   ]).queryFn);
   assert.equal(await evaluateAndNotify(firing, deps), "fired");
 

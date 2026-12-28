@@ -56,6 +56,7 @@ function fakeSandbox({ destroyError } = {}) {
   return {
     async mkdir() {},
     async writeFile() {},
+    admitContainer: async () => "ready",
     deleteFile: async () => {},
     exec: async () => ({ success: true, stdout: "", stderr: "" }),
     async startProcess() {},

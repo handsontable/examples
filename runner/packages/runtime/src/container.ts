@@ -1211,38 +1211,46 @@ export class ContainerRuntime implements DemoRuntime {
   private startKeepalive(): void {
     if (this.keepaliveTimer || this.disposed) return;
     const intervalMs = this.opts.keepaliveMs ?? 60000;
-    this.keepaliveTimer = setInterval(() => {
-      if (this.disposed || !this.sessionId) return;
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      void fetch(`${this.opts.apiBase}/api/session/${this.sessionId}/status?port=${this.port}`)
-        .then(async (r) => {
-          // The keepalive is also the only post-boot read of the dev-server log:
-          // `poll()` stops the moment it points the iframe, so from here on this
-          // request is where a fault the running dev server logged shows up. The
-          // granularity is the keepalive interval (60s by default), which is a
-          // diagnostic, not a live feed.
-          if (r.ok && this.opts.monitor) {
-            const body = await r.clone().json().catch(() => null) as { log?: unknown } | null;
-            if (typeof body?.log === "string") this.relayStderr(body.log);
-          }
-          // Session tombstoned elsewhere — pinging it forever is pointless.
-          if (r.status !== 410) return;
-          if (this.keepaliveTimer) {
-            clearInterval(this.keepaliveTimer);
-            this.keepaliveTimer = null;
-          }
-          // The keepalive is also how a *running* session learns the cost
-          // ceiling closed it (the server destroys the container on this
-          // request), or that its container was stopped after sitting idle.
-          // Without this the preview would just quietly go stale.
-          const failure = await readFailure(r);
-          const surfaced = failure.code?.startsWith("budget_") || failure.code === "session_slept";
-          if (this.disposed || !surfaced) return;
-          if (this.frameEverPointed) this.opts.iframe.src = "about:blank";
-          this.emitError(new SessionStartError(410, failure.message, failure.code));
-        })
-        .catch(() => {});
-    }, intervalMs);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibilityChange);
+    this.keepaliveTimer = setInterval(() => this.pingSession(), intervalMs);
+  }
+
+  /** The server ends a session whose tab stayed hidden, so a returning visitor must
+   *  hear about it now and not on the next keepalive tick. */
+  private readonly onVisibilityChange = (): void => {
+    if (this.keepaliveTimer) this.pingSession();
+  };
+
+  private pingSession(): void {
+    if (this.disposed || !this.sessionId) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    void fetch(`${this.opts.apiBase}/api/session/${this.sessionId}/status?port=${this.port}`)
+      .then(async (r) => {
+        // The keepalive is also the only post-boot read of the dev-server log:
+        // `poll()` stops the moment it points the iframe, so from here on this
+        // request is where a fault the running dev server logged shows up. The
+        // granularity is the keepalive interval (60s by default), which is a
+        // diagnostic, not a live feed.
+        if (r.ok && this.opts.monitor) {
+          const body = await r.clone().json().catch(() => null) as { log?: unknown } | null;
+          if (typeof body?.log === "string") this.relayStderr(body.log);
+        }
+        // Session tombstoned elsewhere — pinging it forever is pointless. A tick and
+        // a tab coming back can overlap; only the first answer is reported.
+        if (r.status !== 410 || !this.keepaliveTimer) return;
+        clearInterval(this.keepaliveTimer);
+        this.keepaliveTimer = null;
+        // The keepalive is also how a *running* session learns the cost
+        // ceiling closed it (the server destroys the container on this
+        // request), or that its container was stopped after sitting idle.
+        // Without this the preview would just quietly go stale.
+        const failure = await readFailure(r);
+        const surfaced = failure.code?.startsWith("budget_") || failure.code === "session_slept";
+        if (this.disposed || !surfaced) return;
+        if (this.frameEverPointed) this.opts.iframe.src = "about:blank";
+        this.emitError(new SessionStartError(410, failure.message, failure.code));
+      })
+      .catch(() => {});
   }
 
   private async flush() {
@@ -1297,6 +1305,7 @@ export class ContainerRuntime implements DemoRuntime {
     this.disposed = true;
     window.removeEventListener("pagehide", this.onPagehide);
     window.removeEventListener("message", this.onPreviewMessage);
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibilityChange);
     // Guarded like the `src` reset below: the listener is attached when the iframe is
     // pointed, and a runtime disposed before that never touched the element.
     if (this.frameEverPointed) this.opts.iframe.removeEventListener("load", this.onFrameLoad);

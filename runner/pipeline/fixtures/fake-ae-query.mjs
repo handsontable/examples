@@ -58,6 +58,16 @@ export function makeFakeAeQuery(rows) {
       candidates = candidates.filter((r) => String(r[logical] ?? "") === value);
     }
 
+    // Lower-bound filters: `AND doubleN > 20000`.
+    const aboveRe = /AND (double\d+) > (\d+)/g;
+    let am;
+    while ((am = aboveRe.exec(sql))) {
+      const logical = SLOT_TO_NAME[am[1]];
+      if (!logical) throw new Error(`fake-ae-query: unknown slot in > filter: ${am[1]}`);
+      const bound = Number(am[2]);
+      candidates = candidates.filter((r) => Number(r[logical]) > bound);
+    }
+
     // Set-exclusion filters: `AND blobN NOT IN ('a', 'b', ...)` — minor
     // triage item 6 (`fiveXxRateRule`'s route-class exclusion).
     const notInRe = /AND (blob\d+|double\d+) NOT IN \(([^)]*)\)/g;

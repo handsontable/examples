@@ -350,20 +350,28 @@ export async function previewSlowRule(env: Env, queryFn: AeQueryFn = runAeQuery)
 /** Ready session starts in the window below which the p95 is not evaluated, because a p95 over a handful of starts is one slow start. */
 export const SESSION_START_P95_MIN_SAMPLES = 20;
 
+const SESSION_START_SLOW_MS = 20_000;
+
+/** Starts above the threshold needed to fire. At the sample minimum the p95 is one start, and about 3% of starts are slow on a normal day. */
+export const SESSION_START_MIN_SLOW = 5;
+
 export async function sessionStartP95Rule(env: Env, queryFn: AeQueryFn = runAeQuery): Promise<RuleResult> {
   // p95 over `outcome = 'ready'` only — at_capacity/container_starting/
   // budget_denied refusals return almost instantly and would drag the
   // percentile down, masking a real slow-start problem during overload.
   const outcomeCol = col("outcome");
   const readyWhere = `AND ${outcomeCol} = 'ready'`;
-  const [p95, byOutcome] = await Promise.all([
+  const slowWhere = `${readyWhere} AND ${col("duration_ms")} > ${SESSION_START_SLOW_MS}`;
+  const [p95, byOutcome, slowByOutcome] = await Promise.all([
     weightedQuantile(env, "session.start", HOUR_MS, 0.95, readyWhere, queryFn),
     countByOutcome(env, "session.start", HOUR_MS, readyWhere, queryFn),
+    countByOutcome(env, "session.start", HOUR_MS, slowWhere, queryFn),
   ]);
   // Same metric, window and outcome filter as the quantile, so the count and the p95 describe one population.
   const readyStarts = byOutcome.get("ready") ?? 0;
   const enoughSamples = readyStarts >= SESSION_START_P95_MIN_SAMPLES;
-  const firing = enoughSamples && p95 !== null && p95 > 20_000;
+  const slowStarts = slowByOutcome.get("ready") ?? 0;
+  const firing = enoughSamples && slowStarts >= SESSION_START_MIN_SLOW && p95 !== null && p95 > SESSION_START_SLOW_MS;
   return {
     rule: "session-start-p95",
     firing,
@@ -371,7 +379,7 @@ export async function sessionStartP95Rule(env: Env, queryFn: AeQueryFn = runAeQu
       ? "no ready session.start samples in the last hour"
       : !enoughSamples
         ? `${readyStarts} ready session.start(s) in the last hour, below the ${SESSION_START_P95_MIN_SAMPLES} needed to evaluate the p95`
-        : `p95 ${(p95 / 1000).toFixed(1)}s (threshold 20s, outcome=ready only)`,
+        : `p95 ${(p95 / 1000).toFixed(1)}s, ${slowStarts} start(s) above 20s (fires at p95 above 20s with at least ${SESSION_START_MIN_SLOW} such starts, outcome=ready only)`,
   };
 }
 

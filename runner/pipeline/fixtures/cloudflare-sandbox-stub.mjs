@@ -20,6 +20,41 @@ export class Sandbox {
   async onActivityExpired() {
     this.idleStops = (this.idleStops ?? 0) + 1;
   }
+
+  async fetch() {
+    return new Response("ok");
+  }
+
+  async containerFetch() {
+    return new Response("ok");
+  }
+
+  /** Every SDK command reaches the container through `containerFetch`. */
+  async exec() {
+    await this.containerFetch("http://localhost:3000/api/execute");
+    return { success: true, stdout: "", stderr: "" };
+  }
+
+  async setSleepAfter(sleepAfter) {
+    this.sleepAfter = sleepAfter;
+  }
+
+  renewActivityTimeout() {}
+
+  /** `alarms` lets a spec see that the SDK's own alarm loop still ran. */
+  async alarm() {
+    this.alarms = (this.alarms ?? 0) + 1;
+  }
+
+  /** A spec replaces `startAttempt` to script what the platform answers. */
+  async startAndWaitForPorts(options) {
+    this.starts = (this.starts ?? 0) + 1;
+    await this.startAttempt?.(options);
+  }
+
+  async destroy() {
+    this.destroys = (this.destroys ?? 0) + 1;
+  }
 }
 
 let factory = null;

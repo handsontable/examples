@@ -290,7 +290,8 @@ back-pressure on the source Worker, what it treats as failure) is undocumented a
 unknown, watched through the "Observability self" dashboard.
 
 `session.end` reason `sleep_after` comes from the live-preview Durable Object's
-`onActivityExpired`, just before the Sandbox SDK stops an idle container; it also
+`onActivityExpired`, just before an idle container is stopped, whether the Sandbox
+SDK's idle timer ran out or only a background tab's open socket was left; it also
 tombstones the session so later `/api/session/:id/*` requests are refused instead of
 booting a new container.
 
