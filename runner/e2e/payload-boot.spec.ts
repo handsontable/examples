@@ -196,6 +196,19 @@ test("a starter has no version below its oldest bucket", async ({ page }) => {
     .toBeVisible();
 });
 
+test("a starter boots at a major.minor version", async ({ page }) => {
+  await stubShell(page);
+  await anonymous(page);
+  let bundlerRequests = 0;
+  await page.route(/sandpack\.codesandbox\.io/, (route) => {
+    bundlerRequests += 1;
+    return route.abort();
+  });
+  await page.goto("/?example=javascript&v=18.0");
+  await expect.poll(() => bundlerRequests).toBeGreaterThan(0);
+  await expect(page.getByText(/Could not load this example/)).toHaveCount(0);
+});
+
 test("a starter boots again after a visit to a version it has no bucket for", async ({ page }) => {
   await stubShell(page);
   await anonymous(page);

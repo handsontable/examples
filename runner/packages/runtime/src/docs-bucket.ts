@@ -1,10 +1,17 @@
-import { parse } from "semver";
-import { isNextPrereleaseVersion } from "./version.js";
+import { parse, type SemVer } from "semver";
+import { isNextPrereleaseVersion, validateHandsontableVersion } from "./version.js";
 
 export interface DocsBucketResolution {
   selectedVersion: string;
   nextVersion: string;
   bucketKeys: Iterable<string>;
+}
+
+/** The release a selected version installs, so `19.0` and `19` read as 19.0.0.
+ *  Null for a pkg.pr.new build, whose ref can look like a release. */
+function selectedRelease(selectedVersion: string): SemVer | null {
+  const validated = validateHandsontableVersion(selectedVersion);
+  return validated.ok && !validated.value.pkgPrNew ? parse(validated.value.ref) : null;
 }
 
 /** Derive the docs bucket key a selected version would use, if available. */
@@ -18,7 +25,7 @@ export function deriveDocsBucketCandidate(
   // older-but-still-unreleased next build down the semver-major=0 path.
   if (selectedVersion === nextVersion || isNextPrereleaseVersion(selectedVersion)) return "next";
 
-  const version = parse(selectedVersion);
+  const version = selectedRelease(selectedVersion);
   return version ? `${version.major}.${version.minor}` : null;
 }
 
@@ -107,7 +114,7 @@ export function deriveStarterBucketCandidate(
   // parses "0.0.0-next-*" as major 0, which must never derive bucket "0".
   if (selectedVersion === nextVersion || isNextPrereleaseVersion(selectedVersion)) return "next";
 
-  const version = parse(selectedVersion);
+  const version = selectedRelease(selectedVersion);
   return version ? String(version.major) : null;
 }
 

@@ -84,6 +84,38 @@ test("returns null for a malformed selected version", () => {
   );
 });
 
+test("a partial version uses the bucket of the release the runner installs for it", () => {
+  const bucketFor = (selectedVersion) =>
+    resolveDocsBucket({
+      selectedVersion,
+      nextVersion: "20.0.0-next.1",
+      bucketKeys: ["18.0", "18.1", "19.0", "next"],
+    });
+  assert.equal(bucketFor("19.0"), "19.0");
+  assert.equal(bucketFor("19"), "19.0");
+  assert.equal(bucketFor("18.1"), "18.1");
+  // `18` installs 18.0.0, so newer 18.x content would not match the core.
+  assert.equal(bucketFor("18"), "18.0");
+});
+
+test("a partial version with no bucket still derives its key and stays absent", () => {
+  assert.equal(deriveDocsBucketCandidate("17.1", "19.0.0-next.1"), "17.1");
+  assert.deepEqual(
+    planDocsBucket({
+      selectedVersion: "17.1",
+      nextVersion: "19.0.0-next.1",
+      bucketKeys: ["18.0", "next"],
+    }),
+    { kind: "absent", bucket: null, suggestion: "18.0" },
+  );
+});
+
+test("a pkg.pr.new build never derives a release bucket", () => {
+  for (const ref of ["13191", "https://pkg.pr.new/handsontable@19.0.0"]) {
+    assert.equal(deriveDocsBucketCandidate(ref, "20.0.0-next.1"), null, ref);
+  }
+});
+
 // DEMOS-1C: resolveDocsBucket's null-for-absent-bucket contract above is
 // already correct and already tested — it is not the discriminating case for
 // this fix. Nothing consumed that null before now; these tests are new

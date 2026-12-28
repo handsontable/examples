@@ -163,12 +163,10 @@ export function trackSessions(page: Page) {
  * accumulates. PR #283 converted `docs-examples.spec.ts`'s suggestion
  * assertions the same way.
  *
- * `highestReleaseBucket` alone is not enough for a `?v=`: `planDocsBucket`
- * derives the bucket through a strict `semver.parse`, which answers null for
- * `18.1` and for `18` — a two-part `v=` lands on the not-found screen. The
- * bucket's own `manifest.json` records the full version it was imported at, so
- * that is read rather than synthesised as `${bucket}.0`; a bucket regenerated
- * at a later patch stays correct.
+ * `highestReleaseBucket` alone is not enough for a `?v=`: a two-part `v=`
+ * opens the bucket but installs its `.0` patch. The bucket's own
+ * `manifest.json` records the full version it was imported at, so that is read
+ * instead; a bucket regenerated at a later patch stays correct.
  */
 export function currentDocsRelease(): { bucket: string; version: string } {
   const buckets: string[] = JSON.parse(
