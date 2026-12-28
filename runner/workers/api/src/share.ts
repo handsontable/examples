@@ -410,7 +410,9 @@ export async function runBuild(
     // Snapshots only need the bundle, not type-checking. Strip leading
     // type-check steps (tsc / vue-tsc) that often fail in ephemeral containers
     // and don't affect the built output.
-    const buildCommand = snapshotBuildCommand(entry.buildCommand);
+    // A relative base makes built scripts and stylesheets find their images, fonts and
+    // lazy chunks under the demo's path prefix.
+    const buildCommand = snapshotBuildCommand(entry.buildCommand) + (isViteTier1(entry) ? " --base=./" : "");
     // Prepend node_modules/.bin so the raw build command resolves local binaries
     // (vite, ng, next, ...) without relying on an npm script.
     const build = await sbx.exec(
