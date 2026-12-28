@@ -213,7 +213,15 @@ Static build modes per Tier-2 framework:
 | `next.js`, `next-shadcn.js` | `next build` (`output: 'export'`) | `out/` |
 | `astro` | `astro build` | `dist/` |
 | `nuxt` | `nuxt generate` | `.output/public/` |
-| `remix` | `remix vite:build` (SPA mode, `ssr: false`) | `build/client/` |
+| `remix` | `remix vite:build`, then a render of `index.html` from the server bundle | `build/client/` |
+
+Remix writes no `index.html` unless the project sets `ssr: false`, which the starters do
+not, so the builder renders it (`workers/api/src/remix-build.ts`): in SPA mode, or as a
+normal page when a route has a `loader`. A page that cannot be rendered fails the save.
+Loader data is frozen at build time and exists for the index route only; other routes with
+a loader, and actions, need a server and do not work. With `v3_singleFetch`, a loader in
+`root.tsx` breaks navigation to every other route. A deep link into a demo with a loader
+logs a React hydration error and recovers. A project with its own Vite `base` fails the save.
 
 A built artifact is immutable per `(framework, ht_version, files_hash)` — cached
 forever.

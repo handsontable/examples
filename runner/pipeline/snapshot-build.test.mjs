@@ -408,3 +408,26 @@ test("a Turbopack runtime is stored with the relative base path the served HTML 
     }
   }
 });
+
+// Vite writes `/assets/x.png` into scripts and stylesheets, which the served HTML's
+// rewrite never sees; under `/d/:id/` those requests leave the demo.
+test("a Vite demo is built with a relative base, another framework's command is left alone", async () => {
+  const commandFor = async (entry) => {
+    const cmds = [];
+    setSandboxFactory(() => {
+      const sbx = buildEmitting(["index.html", "assets/index-a.js"])();
+      return { ...sbx, exec: async (cmd) => { cmds.push(cmd); return sbx.exec(cmd); } };
+    });
+    try {
+      await runBuild(ENV, entry, { "/package.json": "{}" });
+    } finally {
+      setSandboxFactory(null);
+    }
+    return cmds.find((cmd) => cmd.includes(" build"));
+  };
+  assert.match(await commandFor(VITE_ENTRY), /&& vite build --base=\.\/"$/);
+  assert.match(
+    await commandFor({ ...VITE_ENTRY, framework: "astro", tier: 2, buildCommand: "astro build", htmlEntry: null }),
+    /&& astro build"$/,
+  );
+});
