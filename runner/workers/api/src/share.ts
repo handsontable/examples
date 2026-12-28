@@ -1119,6 +1119,10 @@ function rewriteHtmlRoots(html: string): string {
 /** The start of a ref that points into the build: `/x`, `./x` or `x`, but not `//`, `../`, `#`, `?` or `scheme:`. */
 const BUILD_REF = String.raw`(?:\/(?!\/)|\.\/|(?![a-z][a-z0-9+.-]*:)(?=[^\s"'<>()#?/.\\{$&]))`;
 const ATTR_REF = new RegExp(String.raw`(\s(?:src|href)\s*=\s*["']?\s*)${BUILD_REF}`, "gi");
+/** One opening tag; a quoted attribute value may contain `>`. */
+const OPEN_TAG = String.raw`<[a-z](?:"[^"]*"|'[^']*'|[^"'>])*>`;
+const OPEN_TAGS = new RegExp(OPEN_TAG, "gi");
+const LEADING_TAG = new RegExp(`^${OPEN_TAG}`, "i");
 const CSS_REF = new RegExp(String.raw`(url\(\s*["']?\s*)${BUILD_REF}`, "gi");
 
 /**
@@ -1130,13 +1134,13 @@ const CSS_REF = new RegExp(String.raw`(url\(\s*["']?\s*)${BUILD_REF}`, "gi");
 function anchorHtmlRefs(html: string, base: string): string {
   const withBase = (_match: string, before: string): string => before + base;
   const anchor = (markup: string): string => markup
-    .replace(/<[a-z](?:"[^"]*"|'[^']*'|[^"'>])*>/gi, (tag) => tag.replace(ATTR_REF, withBase))
+    .replace(OPEN_TAGS, (tag) => tag.replace(ATTR_REF, withBase))
     .replace(CSS_REF, withBase);
   return html.split(/(?=<script\b)/i).map((chunk) => {
     if (!/^<script\b/i.test(chunk)) return anchor(chunk);
-    const bodyStart = chunk.indexOf(">") + 1;
-    const bodyEnd = chunk.search(/<\/script/i);
-    const end = bodyEnd === -1 ? chunk.length : bodyEnd;
+    const bodyStart = LEADING_TAG.exec(chunk)?.[0].length ?? 0;
+    const bodyLength = chunk.slice(bodyStart).search(/<\/script/i);
+    const end = bodyLength === -1 ? chunk.length : bodyStart + bodyLength;
     return anchor(chunk.slice(0, bodyStart)) + chunk.slice(bodyStart, end) + anchor(chunk.slice(end));
   }).join("");
 }

@@ -163,6 +163,14 @@ for (const prefix of PREFIXES) {
     assert.ok(html.includes(script));
   });
 
+  test(`${prefix}: a ">" inside a script attribute does not hide its src`, async () => {
+    const { get } = setup({
+      "index.html": `<html><head><script data-rule="a>b" src="/assets/app.js">let href="/x"</script></head><body></body></html>`,
+    });
+    const html = await (await get(`${prefix}orders/5`)).text();
+    assert.ok(html.includes(`<script data-rule="a>b" src="${prefix}assets/app.js">let href="/x"</script>`), html.slice(-200));
+  });
+
   test(`${prefix}: refs that do not point into the build are left alone`, async () => {
     const outside = ["#top", "?tab=2", "mailto:a@b.co", "//cdn.example/x.js", "https://example.com/x", "data:,x", "../up"];
     const { get } = setup({
