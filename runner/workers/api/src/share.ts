@@ -22,6 +22,7 @@ import { emitPoint } from "./telemetry/points.js";
 import { kvKeyFits, r2KeyFits } from "./storage-key.js";
 import { cacheable, cacheRef, pinPrFiles, prNumber, resolvePrSha } from "./pr-build.js";
 import type { PrRefresh } from "./pr-refresh.js";
+import { NEXT_FRAMEWORKS, anchorRootFiles, injectWebpackPublicPath, mayNameRootFiles } from "./next-webpack.js";
 import {
   REMIX_INDEX_COMMAND, REMIX_INDEX_SCRIPT, REMIX_INDEX_SCRIPT_PATH, hasDemoRoot, markDemoRoot, resolveDemoRoot,
 } from "./remix-build.js";
@@ -877,7 +878,7 @@ const FILE_EXTENSIONS = new Set([
 ]);
 
 /** Builds that write one document per route and ship no client-side router, unlike Nuxt's. */
-const PRERENDERED_FRAMEWORKS = new Set(["next.js", "next-shadcn.js", "astro"]);
+const PRERENDERED_FRAMEWORKS = new Set([...NEXT_FRAMEWORKS, "astro"]);
 
 /**
  * Whether a path with no object of its own may be a client-side route, answered
@@ -1093,7 +1094,8 @@ export async function serveDemoAsset(
     // its `insertInjectedTag` head/body detection sees exactly what ships.
     const source = await obj.text();
     const rooted = isFallback ? anchorHtmlRefs(source, base) : rewriteHtmlRoots(source);
-    const withScheme = injectSchemeIntoHtml(marked ? resolveDemoRoot(rooted, base) : rooted);
+    const settled = injectWebpackPublicPath(row.framework, marked ? resolveDemoRoot(rooted, base) : rooted);
+    const withScheme = injectSchemeIntoHtml(settled);
     // R2 objects `env.ARTIFACTS.put` never carry a `Content-Encoding` (this
     // Worker's own puts never set one) — `null` is always the real answer
     // here, not a guess; the guard still runs, the same defence-in-depth
@@ -1113,10 +1115,14 @@ export async function serveDemoAsset(
   // return is a non-HTML asset — a JS chunk, a font, an image — never the
   // document itself, and counting one point per asset would inflate
   // `serve.d`/`serve.embed` by however many files a build happens to emit.
-  return new Response(marked ? resolveDemoRoot(await obj.text(), base) : obj.body, { headers });
+  if (marked) return new Response(resolveDemoRoot(await obj.text(), base), { headers });
+  if (mayNameRootFiles(row.framework, hitPath)) {
+    return new Response(anchorRootFiles(hitPath, await obj.text(), base), { headers });
+  }
+  return new Response(obj.body, { headers });
 }
 
-/** Strip a single leading slash from src/href/url() targets so root-absolute
+/** Strip a single leading slash from src/href/srcset/url() targets so root-absolute
  *  asset references resolve relative to the demo's path prefix. Leaves
  *  protocol-relative (//) and absolute (http(s)://, data:) URLs untouched.
  *  Also rewrites "/_next/..." refs inside inline scripts (React flight
@@ -1126,7 +1132,9 @@ export async function serveDemoAsset(
 function rewriteHtmlRoots(html: string): string {
   return html
     .replace(/(\s(?:src|href)\s*=\s*)(["'])\/(?!\/)/gi, "$1$2")
-    .replace(/(url\(\s*["']?)\/(?!\/)/gi, "$1")
+    .replace(/(\s(?:image)?srcset\s*=\s*)("[^"]*"|'[^']*')/gi, (_match, before: string, value: string) =>
+      before + value.replace(/(^["']\s*|,\s*)\/(?!\/)/g, "$1"))
+    .replace(/(url\(\s*(?:["']|&quot;|&#x27;)?)\/(?!\/)/gi, "$1")
     .replace(/\\"\/_next\//g, '\\"_next/')
     .replace(/"\/_next\//g, '"_next/');
 }

@@ -374,6 +374,18 @@ A document the build wrote for its own route keeps refs relative to its folder, 
 exported page below the first level does not find its assets.
 `apps/authoring/public/robots.txt` keeps crawlers out of both prefixes and `/api/`.
 
+### Next.js demos
+
+Next.js compiles root-absolute `/_next/` paths into its output, which leave the demo under
+`/d/:id/` and `/embed/:id/`. The document's refs are made relative when served. For a
+webpack build, the document also gets a script that sets webpack's public path to `_next/`,
+so chunks loaded later match those refs (`workers/api/src/next-webpack.ts`). Root-absolute
+`url()` refs in stylesheets, and `/_next/static/media/` paths in scripts, are anchored to the
+demo's root when served, so saved demos need no rebuild; a browser that cached such a file
+earlier keeps the old path until its cache clears. Not covered: `public/` files named only in
+scripts, `next/link` navigation and prefetch, a custom `assetPrefix`, and web workers, which
+have their own webpack runtime.
+
 ### Generating the embed URL is login-gated
 
 The **"Copy embed URL / Generate embeddable link"** control is shown **only to

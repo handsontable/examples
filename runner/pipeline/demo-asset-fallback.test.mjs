@@ -7,6 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
+import vm from "node:vm";
 
 import { ctx as sharedCtx, demoRow, makeEnv } from "./fixtures/worker-harness.mjs";
 
@@ -59,6 +60,46 @@ const nextFiles = {
   "_next/static/css/a.css": "body{}",
   "_next/static/chunks/main.js": "console.log(1)",
 };
+
+const WEBPACK_RUNTIME = "static/chunks/webpack-b52e.js";
+const webpackDocument = (assets = "/_next/") => `<!DOCTYPE html><html><head><meta charSet="utf-8"/>
+<script src="${assets}static/chunks/450-11fe.js" async=""></script></head><body>
+<script src="${assets}${WEBPACK_RUNTIME}" async=""></script></body></html>`;
+
+/** The parts of webpack 5's browser runtime, as Next.js builds it, that decide where a chunk comes from. */
+const WEBPACK_RUNTIME_SOURCE = `(() => {
+  const d = {}, i = { 272: 0 };
+  d.p = "/_next/";
+  d.load = (file) => {
+    const url = d.p + file;
+    return { url, tagExists: [...document.getElementsByTagName("script")].some((s) => s.getAttribute("src") == url) };
+  };
+  const c = (push, [ids, modules, run]) => {
+    if (ids.some((id) => i[id] !== 0) && run) run(d);
+    if (push) push([ids, modules, run]);
+    for (const id of ids) i[id] = 0;
+  };
+  const f = (self.webpackChunk_N_E = self.webpackChunk_N_E || []);
+  f.forEach(c.bind(null, 0));
+  f.push = c.bind(null, f.push.bind(f));
+  self.runtime = d;
+})();`;
+
+/** Runs the inline scripts ahead of the first script file, then the webpack runtime: an async file may run before anything later. */
+function bootWebpack(html) {
+  const tags = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
+  const scripts = tags.map(([, attrs]) => ({ getAttribute: (name) => new RegExp(`${name}="([^"]*)"`).exec(attrs)?.[1] ?? null }));
+  const context = vm.createContext({
+    document: { currentScript: null, getElementsByTagName: () => scripts, addEventListener() {} },
+    addEventListener() {},
+  });
+  context.self = context.window = context.parent = context;
+  // The unrelated receivers need more of a browser than this; only the webpack one matters here.
+  const firstFile = tags.findIndex(([, attrs]) => /\ssrc=/.test(attrs));
+  for (const [, , body] of tags.slice(0, firstFile)) if (body.includes("webpackChunk_N_E")) vm.runInContext(body, context);
+  vm.runInContext(WEBPACK_RUNTIME_SOURCE, context);
+  return context.runtime;
+}
 
 /** The document's own src/href values; injected scripts carry none. */
 const refs = (html) => [...html.matchAll(/\s(?:src|href)\s*=\s*"([^"]*)"/g)].map((m) => m[1]);
@@ -206,6 +247,81 @@ for (const prefix of PREFIXES) {
       assert.deepEqual(refs(html), ["_next/static/css/a.css", "_next/static/chunks/main.js"]);
       assert.ok(html.includes('HL[\\"_next/static/css/a.css\\"'), path);
     }
+  });
+
+  // Left alone, webpack requests "/_next/…" from the site root, which answers with the app's page.
+  test(`${prefix}: a webpack build of Next.js finds its chunks under the demo`, async () => {
+    for (const framework of ["next.js", "next-shadcn.js"]) {
+      const { get } = setup({ "index.html": webpackDocument() }, { framework });
+      const runtime = bootWebpack(await (await get(prefix)).text());
+      const expected = { url: "_next/static/chunks/450-11fe.js", tagExists: true };
+      assert.deepEqual({ ...runtime.load("static/chunks/450-11fe.js") }, expected, framework);
+      // The Pages Router sets the public path again while it starts.
+      runtime.p = "/_next/";
+      assert.deepEqual({ ...runtime.load("static/chunks/450-11fe.js") }, expected, `${framework}, after a reset`);
+    }
+  });
+
+  test(`${prefix}: only a webpack build with the default asset path gets the webpack script`, async () => {
+    const documents = {
+      turbopack: NEXT_DOCUMENT,
+      "relative assetPrefix": webpackDocument("./_next/"),
+      "assetPrefix on a CDN": webpackDocument("https://cdn.example/_next/"),
+      "text that names the runtime": NEXT_DOCUMENT.replace("<body>", `<body><p>_next/${WEBPACK_RUNTIME}</p>`),
+    };
+    for (const [name, document] of Object.entries(documents)) {
+      const { get } = setup({ "index.html": document }, { framework: "next.js" });
+      assert.doesNotMatch(await (await get(prefix)).text(), /webpackChunk_N_E/, name);
+    }
+    const astro = setup({ "index.html": webpackDocument() }, { framework: "astro" });
+    assert.doesNotMatch(await (await astro.get(prefix)).text(), /webpackChunk_N_E/, "another framework");
+  });
+
+  test(`${prefix}: files named in Next.js stylesheets resolve inside the demo`, async () => {
+    const css = (root) => `a{background:url(${root}_next/static/media/pic.1.png)}b{background:url("${root}_next/static/media/a (1).png")}` +
+      `c{background:url('${root}_next/static/media/b.png')}d{background:url(${root}public.png)}` +
+      `e{background:url(data:image/png;base64,AA)}f{background:url(../media/x.png)}g{background:url(//cdn.example/x.png)}`;
+    const { get } = setup({ "index.html": webpackDocument(), "_next/static/css/a.css": css("/") }, { framework: "next.js" });
+    const res = await get(`${prefix}_next/static/css/a.css`);
+    assert.equal(await res.text(), css(prefix));
+    assert.match(res.headers.get("Content-Type"), /^text\/css/);
+    assert.match(res.headers.get("Cache-Control"), /immutable/);
+  });
+
+  test(`${prefix}: images named in Next.js scripts resolve inside the demo, other paths stay as built`, async () => {
+    const js = (root) => [
+      `let r={src:"${root}_next/static/media/pic.1.png"}`,
+      `a.q('${root}_next/static/media/pic.1.png')`,
+      "`${root}_next/static/media/pic.1.png`".replace("${root}", root),
+      `x={backgroundImage:"url(${root}_next/static/media/pic.1.png)"}`,
+      `x={srcSet:"${root}_next/static/media/1.png 1x, ${root}_next/static/media/2.png 2x"}`,
+      `load(e+"/_next/"+f);get("/_next/data/x.json")`,
+      `"https://cdn.example/_next/static/media/pic.1.png"`,
+      "`${p}/_next/static/media/pic.1.png`",
+    ].join(";");
+    const { get } = setup({ "index.html": webpackDocument(), "_next/static/chunks/pic.js": js("/") }, { framework: "next.js" });
+    const res = await get(`${prefix}_next/static/chunks/pic.js`);
+    assert.equal(await res.text(), js(prefix));
+    assert.match(res.headers.get("Content-Type"), /javascript/);
+    assert.match(res.headers.get("Cache-Control"), /immutable/);
+  });
+
+  test(`${prefix}: every image in a srcset and in an escaped inline style resolves inside the demo`, async () => {
+    const body = (root) => `<img srcSet="${root}a.png 1x, ${root}a.png?two 2x"><img srcset='${root}b.png 1x,${root}c.png 2x, https://cdn.example/d.png 3x, //cdn.example/e.png 4x'>` +
+      `<b style="background-image:url(&quot;${root}a.png&quot;)"></b><b style="background-image:url(&#x27;${root}a.png&#x27;)"></b>`;
+    const { get } = setup({ "index.html": `<html><head></head><body>${body("/")}</body></html>` }, { framework: "next.js" });
+    const html = await (await get(prefix)).text();
+    assert.ok(html.includes(body("")), html.slice(html.indexOf("<img")));
+  });
+
+  test(`${prefix}: other files are served as stored`, async () => {
+    const script = `const src="/_next/static/media/pic.1.png"`;
+    const other = setup({ ...viteFiles(), "_next/static/chunks/a.js": script });
+    assert.equal(await (await other.get(`${prefix}_next/static/chunks/a.js`)).text(), script);
+    const bytes = new Uint8Array([0x89, 0x50, 0xff, 0xfe, 0x00, 0xc3]);
+    const next = setup({ ...nextFiles, "_next/static/media/pic.1.png": bytes }, { framework: "next.js" });
+    const res = await next.get(`${prefix}_next/static/media/pic.1.png`);
+    assert.deepEqual(new Uint8Array(await res.arrayBuffer()), bytes);
   });
 }
 

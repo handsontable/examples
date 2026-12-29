@@ -30,6 +30,10 @@
       "types": "./dist/scheme.d.ts",
       "default": "./dist/scheme.js"
     },
+    "./inject-html": {
+      "types": "./dist/inject-html.d.ts",
+      "default": "./dist/inject-html.js"
+    },
     "./entry-script": {
       "types": "./dist/entry-script.d.ts",
       "default": "./dist/entry-script.js"
