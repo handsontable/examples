@@ -594,6 +594,10 @@ export const DOCS_GUIDES: readonly (readonly [guide: string, area: string])[] = 
   "Rows"
  ],
  [
+  "guides/upgrade-and-migration/migrating-from-ag-grid/migrating-from-ag-grid.md",
+  "Upgrade And Migration"
+ ],
+ [
   "recipes/filtering-and-search/search-as-filter/search-as-filter.md",
   "Recipes"
  ]
@@ -2202,6 +2206,11 @@ export const DOCS_PATH_GUIDE: Readonly<Record<string, number>> = {
  "guides/styling/themes/javascript/exampleTheme.ts": 121,
  "guides/styling/themes/react/exampleTheme.tsx": 121,
  "guides/styling/themes/vue/exampleTheme.vue": 121,
+ "guides/upgrade-and-migration/migrating-from-ag-grid/angular/example1.ts": 147,
+ "guides/upgrade-and-migration/migrating-from-ag-grid/javascript/example1.js": 147,
+ "guides/upgrade-and-migration/migrating-from-ag-grid/javascript/example1.ts": 147,
+ "guides/upgrade-and-migration/migrating-from-ag-grid/react/example1.tsx": 147,
+ "guides/upgrade-and-migration/migrating-from-ag-grid/vue/example1.vue": 147,
  "recipes/accessibility/aria-grid/angular/example1.ts": 68,
  "recipes/accessibility/aria-grid/javascript/example1.js": 68,
  "recipes/accessibility/aria-grid/react/example1.tsx": 68,
@@ -2332,10 +2341,10 @@ export const DOCS_PATH_GUIDE: Readonly<Record<string, number>> = {
  "recipes/filtering-and-search/highlight-search-matches/javascript/example1.js": 98,
  "recipes/filtering-and-search/highlight-search-matches/javascript/example1.ts": 98,
  "recipes/filtering-and-search/highlight-search-matches/react/example1.tsx": 98,
- "recipes/filtering-and-search/search-as-filter/angular/example1.ts": 147,
- "recipes/filtering-and-search/search-as-filter/javascript/example1.js": 147,
- "recipes/filtering-and-search/search-as-filter/javascript/example1.ts": 147,
- "recipes/filtering-and-search/search-as-filter/react/example1.tsx": 147,
+ "recipes/filtering-and-search/search-as-filter/angular/example1.ts": 148,
+ "recipes/filtering-and-search/search-as-filter/javascript/example1.js": 148,
+ "recipes/filtering-and-search/search-as-filter/javascript/example1.ts": 148,
+ "recipes/filtering-and-search/search-as-filter/react/example1.tsx": 148,
  "recipes/filtering-search/multi-column-filter-panel/angular/example1.ts": 99,
  "recipes/filtering-search/multi-column-filter-panel/javascript/example1.js": 99,
  "recipes/filtering-search/multi-column-filter-panel/javascript/example1.ts": 99,

@@ -3,7 +3,7 @@
   "docsBranch": "prod-docs/19.0",
   "generatedFrom": "handsontable/docs content/guides/** + content/recipes/**",
   "hotVersion": "19.0.0",
-  "count": 1704,
+  "count": 1709,
   "examples": [
     {
       "bucket": "19.0",
@@ -27395,6 +27395,86 @@
       "exampleId": "exampleTheme",
       "exampleTitle": "Built-in themes",
       "docPermalink": "/themes",
+      "framework": "vue",
+      "displayName": "Vue 3"
+    },
+    {
+      "bucket": "19.0",
+      "docsPath": "guides/upgrade-and-migration/migrating-from-ag-grid/angular/example1.ts",
+      "file": "guides__upgrade-and-migration__migrating-from-ag-grid__angular__example1.ts.json",
+      "breadcrumb": [
+        "Upgrade And Migration",
+        "Migrating from AG Grid"
+      ],
+      "guide": "guides/upgrade-and-migration/migrating-from-ag-grid/migrating-from-ag-grid.md",
+      "guideTitle": "Migrating from AG Grid",
+      "exampleId": "example1",
+      "exampleTitle": "Standard example",
+      "docPermalink": "/migration-from-ag-grid",
+      "framework": "angular",
+      "displayName": "Angular"
+    },
+    {
+      "bucket": "19.0",
+      "docsPath": "guides/upgrade-and-migration/migrating-from-ag-grid/javascript/example1.js",
+      "file": "guides__upgrade-and-migration__migrating-from-ag-grid__javascript__example1.js.json",
+      "breadcrumb": [
+        "Upgrade And Migration",
+        "Migrating from AG Grid"
+      ],
+      "guide": "guides/upgrade-and-migration/migrating-from-ag-grid/migrating-from-ag-grid.md",
+      "guideTitle": "Migrating from AG Grid",
+      "exampleId": "example1",
+      "exampleTitle": "Standard example",
+      "docPermalink": "/migration-from-ag-grid",
+      "framework": "javascript",
+      "displayName": "JavaScript"
+    },
+    {
+      "bucket": "19.0",
+      "docsPath": "guides/upgrade-and-migration/migrating-from-ag-grid/react/example1.tsx",
+      "file": "guides__upgrade-and-migration__migrating-from-ag-grid__react__example1.tsx.json",
+      "breadcrumb": [
+        "Upgrade And Migration",
+        "Migrating from AG Grid"
+      ],
+      "guide": "guides/upgrade-and-migration/migrating-from-ag-grid/migrating-from-ag-grid.md",
+      "guideTitle": "Migrating from AG Grid",
+      "exampleId": "example1",
+      "exampleTitle": "Standard example",
+      "docPermalink": "/migration-from-ag-grid",
+      "framework": "react",
+      "displayName": "React (TS)"
+    },
+    {
+      "bucket": "19.0",
+      "docsPath": "guides/upgrade-and-migration/migrating-from-ag-grid/javascript/example1.ts",
+      "file": "guides__upgrade-and-migration__migrating-from-ag-grid__javascript__example1.ts.json",
+      "breadcrumb": [
+        "Upgrade And Migration",
+        "Migrating from AG Grid"
+      ],
+      "guide": "guides/upgrade-and-migration/migrating-from-ag-grid/migrating-from-ag-grid.md",
+      "guideTitle": "Migrating from AG Grid",
+      "exampleId": "example1",
+      "exampleTitle": "Standard example",
+      "docPermalink": "/migration-from-ag-grid",
+      "framework": "typescript",
+      "displayName": "TypeScript"
+    },
+    {
+      "bucket": "19.0",
+      "docsPath": "guides/upgrade-and-migration/migrating-from-ag-grid/vue/example1.vue",
+      "file": "guides__upgrade-and-migration__migrating-from-ag-grid__vue__example1.vue.json",
+      "breadcrumb": [
+        "Upgrade And Migration",
+        "Migrating from AG Grid"
+      ],
+      "guide": "guides/upgrade-and-migration/migrating-from-ag-grid/migrating-from-ag-grid.md",
+      "guideTitle": "Migrating from AG Grid",
+      "exampleId": "example1",
+      "exampleTitle": "Standard example",
+      "docPermalink": "/migration-from-ag-grid",
       "framework": "vue",
       "displayName": "Vue 3"
     }
